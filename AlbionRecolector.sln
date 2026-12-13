@@ -11,6 +11,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{9A8DF820
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AlbionRecolector.Tests", "tests\AlbionRecolector.Tests\AlbionRecolector.Tests.csproj", "{A4909C8D-C018-45A3-A074-C8CD2AB991B5}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VincularRecolector", "src\VincularRecolector\VincularRecolector.csproj", "{8D59CC30-7843-4A99-A7CF-DC86E2835760}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,9 +30,14 @@ Global
 		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8D59CC30-7843-4A99-A7CF-DC86E2835760}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8D59CC30-7843-4A99-A7CF-DC86E2835760}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8D59CC30-7843-4A99-A7CF-DC86E2835760}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8D59CC30-7843-4A99-A7CF-DC86E2835760}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{C174FB75-6DCA-42A8-A6ED-6E6558104984} = {4FA7BACF-7818-4D47-97E8-B9DF6D9AA233}
 		{A4909C8D-C018-45A3-A074-C8CD2AB991B5} = {9A8DF820-DDD0-4994-80AD-8A27134223C8}
+		{8D59CC30-7843-4A99-A7CF-DC86E2835760} = {4FA7BACF-7818-4D47-97E8-B9DF6D9AA233}
 	EndGlobalSection
 EndGlobal

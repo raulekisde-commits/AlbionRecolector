@@ -11,6 +11,7 @@ protocol-map.json         Todo lo que cambia con los parches: códigos, parámet
 docs/                     Notas del protocolo y bitácora de parches
 scripts/clone-upstream.*  Clona los repos de referencia en upstream/ (no se versiona)
 src/AlbionRecolector/     Código de la app (C# / .NET 8, captura con Npcap vía SharpPcap)
+src/VincularRecolector/   VincularRecolector.exe: vincula con Discord con doble clic (igual que --login)
 tests/                    Pruebas (dotnet test) y paquetes grabados en tests/captures/
 ```
 
@@ -24,7 +25,8 @@ los toma sin cambios. Detalle en [`docs/smogg.md`](docs/smogg.md).
 dotnet test
 dotnet run --project src/AlbionRecolector -- --ayuda
 ```
-El `.exe` para Windows lo arma GitHub Actions (workflow `build`).
+Los `.exe` para Windows los arma GitHub Actions (workflow `build`) y salen en el mismo zip:
+`AlbionRecolector.exe` (el recolector) y `VincularRecolector.exe` (doble clic, abre la web, entrás con Discord y listo; no hace falta el cmd).
 
 ## Reglas
 Solo lectura pasiva de tráfico: nunca modificar ni inyectar paquetes. Ver `CLAUDE.md`.
