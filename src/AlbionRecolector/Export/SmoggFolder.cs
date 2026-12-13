@@ -1,0 +1,203 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AlbionRecolector.Albion;
+
+namespace AlbionRecolector.Export;
+
+/// <summary>
+/// Escribe los mismos archivos que la copia Smogg SA en %USERPROFILE%\Smogg-SA, que es la carpeta que conecta
+/// la web Smogg (Cargar logs → Importar de StatisticsAnalysis → Automático, y CTA → Cargar party del juego):
+///  - Vaults.json                 pestañas del banco / cofre de la guild (formato de StatisticsAnalysis)
+///  - EstimatedMarketValues.json  estimados del juego por ítem y calidad (formato de StatisticsAnalysis)
+///  - Party.json                  la party y el equipo de cada uno (formato del botón "Capturar party para Smogg")
+/// La web no cambia: lee estos archivos igual que los de Smogg SA. No se manda nada a internet.
+/// </summary>
+public sealed class SmoggFolder
+{
+    public const string VaultsFile = "Vaults.json";
+    public const string EstimatesFile = "EstimatedMarketValues.json";
+    public const string PartyFile = "Party.json";
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    public SmoggFolder(string folder)
+    {
+        Folder = folder;
+    }
+
+    public string Folder { get; }
+
+    public static string DefaultFolder =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Smogg-SA");
+
+    // ---------- formato de los archivos ----------
+
+    public sealed class VaultDto
+    {
+        public string Location { get; set; } = string.Empty;
+        public string MainLocationIndex { get; set; } = string.Empty;
+        public int MapType { get; set; }
+        public List<VaultContainerDto> VaultContainer { get; set; } = new();
+    }
+
+    public sealed class VaultContainerDto
+    {
+        public DateTime LastUpdate { get; set; }
+        public Guid Guid { get; set; }
+        public string Name { get; set; } = string.Empty;
+        public string Icon { get; set; } = string.Empty;
+        public List<ContainerItemDto> Items { get; set; } = new();
+
+        /// <summary>Extra de AlbionRecolector (la web lo ignora): suma de los estimados de lo que había al abrirla.</summary>
+        public long? EstimatedSilver { get; set; }
+    }
+
+    public sealed class ContainerItemDto
+    {
+        [JsonPropertyName("I")] public int ItemIndex { get; set; }
+        [JsonPropertyName("Q")] public int Quantity { get; set; }
+    }
+
+    public sealed class EstimateDto
+    {
+        [JsonPropertyName("Name")] public string Name { get; set; } = string.Empty;
+        [JsonPropertyName("EstValues")] public List<EstimateValueDto> EstValues { get; set; } = new();
+    }
+
+    public sealed class EstimateValueDto
+    {
+        [JsonPropertyName("TS")] public long Ticks { get; set; }
+        [JsonPropertyName("MV")] public long ValueInternal { get; set; }
+        [JsonPropertyName("Q")] public int Quality { get; set; }
+    }
+
+    public sealed class PartyDto
+    {
+        [JsonPropertyName("at")] public string At { get; set; } = string.Empty;
+        [JsonPropertyName("members")] public List<string> Members { get; set; } = new();
+        [JsonPropertyName("players")] public List<PartyPlayerDto> Players { get; set; } = new();
+    }
+
+    public sealed class PartyPlayerDto
+    {
+        [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
+        [JsonPropertyName("equipment")] public Dictionary<string, string>? Equipment { get; set; }
+    }
+
+    // ---------- de los lectores al formato ----------
+
+    public static List<VaultDto> ToDto(IEnumerable<Vault> vaults) => vaults.Select(v => new VaultDto
+    {
+        Location = v.Location,
+        MainLocationIndex = v.ClusterIndex,
+        MapType = v.MapType,
+        VaultContainer = v.Tabs.Select(t => new VaultContainerDto
+        {
+            LastUpdate = t.LastUpdate == DateTime.MinValue ? DateTime.MinValue : DateTime.SpecifyKind(t.LastUpdate, DateTimeKind.Utc),
+            Guid = t.Guid,
+            Name = t.Name,
+            Icon = t.Icon,
+            Items = t.Items.Select(i => new ContainerItemDto { ItemIndex = i.ItemIndex, Quantity = i.Quantity }).ToList(),
+            EstimatedSilver = t.EstimatedSilver
+        }).ToList()
+    }).ToList();
+
+    public static List<EstimateDto> ToDto(IReadOnlyDictionary<string, Dictionary<int, Estimate>> estimates) => estimates
+        .OrderBy(e => e.Key, StringComparer.Ordinal)
+        .Select(e => new EstimateDto
+        {
+            Name = e.Key,
+            EstValues = e.Value.OrderBy(q => q.Key).Select(q => new EstimateValueDto
+            {
+                Ticks = q.Value.SeenUtc.Ticks,
+                ValueInternal = q.Value.ValueInternal,
+                Quality = q.Key
+            }).ToList()
+        }).ToList();
+
+    public static PartyDto ToDto(IReadOnlyList<PartyPlayer> players, DateTime atUtc) => new()
+    {
+        At = atUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+        Members = players.Select(p => p.Name).ToList(),
+        Players = players.Select(p => new PartyPlayerDto
+        {
+            Name = p.Name,
+            Equipment = p.Equipment?.ToDictionary(kv => kv.Key, kv => kv.Value)
+        }).ToList()
+    };
+
+    // ---------- leer lo que ya había (para no pisar lo que guardó Smogg SA o una corrida anterior) ----------
+
+    public void LoadInto(ItemTracker items, VaultTracker vaults, Action<string> log)
+    {
+        var est = Read<List<EstimateDto>>(EstimatesFile, log);
+        foreach (var e in est ?? new())
+        {
+            foreach (var v in e.EstValues)
+            {
+                if (v.ValueInternal > 0 && v.Ticks > 0 && v.Ticks <= DateTime.MaxValue.Ticks)
+                {
+                    items.SetEstimate(e.Name, v.Quality, new Estimate(v.ValueInternal, new DateTime(v.Ticks, DateTimeKind.Utc)));
+                }
+            }
+        }
+        items.EstimatesChanged = false;
+
+        var list = Read<List<VaultDto>>(VaultsFile, log);
+        foreach (var v in list ?? new())
+        {
+            var key = string.IsNullOrEmpty(v.MainLocationIndex) ? v.Location : v.MainLocationIndex;
+            if (string.IsNullOrEmpty(key)) continue;
+            var vault = vaults.GetOrAddVault(key, v.Location);
+            vault.MapType = v.MapType;
+            foreach (var c in v.VaultContainer)
+            {
+                if (vault.Tabs.Any(t => t.Guid == c.Guid)) continue;
+                vault.Tabs.Add(new VaultTab
+                {
+                    Guid = c.Guid,
+                    Name = c.Name,
+                    Icon = c.Icon,
+                    LastUpdate = c.LastUpdate,
+                    Items = c.Items.Select(i => new SlotItem(i.ItemIndex, i.Quantity)).ToList(),
+                    EstimatedSilver = c.EstimatedSilver
+                });
+            }
+        }
+        vaults.Changed = false;
+
+        if (est != null || list != null)
+        {
+            log($"Se cargó lo que ya había en {Folder}: {est?.Count ?? 0} ítems con estimado, {list?.Count ?? 0} lugares con banco.");
+        }
+    }
+
+    private T? Read<T>(string name, Action<string> log) where T : class
+    {
+        var path = Path.Combine(Folder, name);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json);
+        }
+        catch (Exception e) when (e is JsonException or IOException)
+        {
+            log($"No se pudo leer {name} ({e.Message}); se va a reemplazar.");
+            return null;
+        }
+    }
+
+    // ---------- escribir ----------
+
+    public void Write<T>(string name, T value)
+    {
+        Directory.CreateDirectory(Folder);
+        var path = Path.Combine(Folder, name);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(value, Json));
+        File.Move(tmp, path, true); // la web puede estar leyendo: nunca queda a medio escribir
+    }
+}

@@ -47,6 +47,13 @@ Costos aproximados de referencia:
 Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map.json`, saca el diff de los archivos de red de cada repo desde `synced_with`, actualiza los códigos y avisa qué quedó roto.
 
 ## Pendiente de decidir
-- [ ] Qué datos leer (sugerido para Smogg: precios y órdenes del mercado). Cargarlos en `protocol-map.json`.
-- [ ] Lenguaje: C#/.NET (igual que StatisticsAnalysisTool, Npcap con SharpPcap) o Go (igual que albiondata-client).
-- [ ] Cómo se envían los datos a la web Smogg.
+- [x] Datos: party (con equipo), estimados de ítems y pestañas del banco / cofre de la guild (portados de SA). Pendiente sugerido: precios y órdenes del mercado.
+- [x] Lenguaje: C#/.NET 8 con Npcap (SharpPcap). Código en `src/AlbionRecolector/`, pruebas en `tests/`.
+- [x] Envío a la web: archivos en `%USERPROFILE%\Smogg-SA` con el formato de la copia Smogg SA (ver `docs/smogg.md`). La web los lee sin cambios.
+
+## Mapa del código
+- `Photon/`: `PhotonPacketParser` (paquete, comandos, fragmentos) y `Protocol18Reader` (deserializador). Escritos de cero.
+- `Protocol/`: `ProtocolMap` (lee `protocol-map.json`; el código pide eventos por nombre) y `Params` (lectura tolerante de parámetros).
+- `Albion/`: `AlbionDispatcher` (código 252/253 → lector), `PartyTracker`, `ItemTracker` (estimados), `VaultTracker` (pestañas), `GameData` (items.txt / world.txt de ao-bin-dumps).
+- `Export/`: `SmoggFolder` (formato de los JSON) y `SmoggExporter` (guarda lo que cambió cada 3 s).
+- `Capture/`: `PcapCapture` (Npcap, solo escucha) y `UdpExtractor`.

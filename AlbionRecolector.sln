@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{4FA7BACF-7818-4D47-97E8-B9DF6D9AA233}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AlbionRecolector", "src\AlbionRecolector\AlbionRecolector.csproj", "{C174FB75-6DCA-42A8-A6ED-6E6558104984}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{9A8DF820-DDD0-4994-80AD-8A27134223C8}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AlbionRecolector.Tests", "tests\AlbionRecolector.Tests\AlbionRecolector.Tests.csproj", "{A4909C8D-C018-45A3-A074-C8CD2AB991B5}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{C174FB75-6DCA-42A8-A6ED-6E6558104984}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C174FB75-6DCA-42A8-A6ED-6E6558104984}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C174FB75-6DCA-42A8-A6ED-6E6558104984}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C174FB75-6DCA-42A8-A6ED-6E6558104984}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A4909C8D-C018-45A3-A074-C8CD2AB991B5}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{C174FB75-6DCA-42A8-A6ED-6E6558104984} = {4FA7BACF-7818-4D47-97E8-B9DF6D9AA233}
+		{A4909C8D-C018-45A3-A074-C8CD2AB991B5} = {9A8DF820-DDD0-4994-80AD-8A27134223C8}
+	EndGlobalSection
+EndGlobal
