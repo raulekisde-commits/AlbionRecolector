@@ -56,7 +56,7 @@ public sealed class AlbionDispatcher
                         break;
                     case PhotonMessageKind.Request:
                         // solo se escucha qué pestaña del log de la guild abrió el jugador (nunca se toca el paquete)
-                        if (Code(message, _map.OperationCodeParam) is short req && _map.OperationByCode(req) is { Name: "GetGuildAccountLogs" } reqDef)
+                        if (Code(message, _map.OperationCodeParam) is short req && _map.OperationByCode(req) is { } reqDef && IsGuildLog(reqDef))
                         {
                             Siphoned.OnRequest(message.Parameters.Int(reqDef["pestana"]));
                         }
@@ -75,6 +75,8 @@ public sealed class AlbionDispatcher
             }
         }
     }
+
+    private static bool IsGuildLog(MessageDef def) => def.Name.StartsWith("GetGuildAccountLogs", StringComparison.Ordinal);
 
     private static short? Code(PhotonMessage m, byte param) =>
         m.Parameters.TryGetValue(param, out var v) && Params.ToLong(v) is long l && l is >= short.MinValue and <= short.MaxValue ? (short)l : null;
@@ -98,10 +100,12 @@ public sealed class AlbionDispatcher
                 Party.OnInspected(p.Guid(def["guid"]), p.LongList(def["equipo"]), _clock());
                 break;
             case "GetGuildAccountLogs":
+            case "GetGuildAccountLogsLargeAmount":   // el log de 7 días (el de 24 hs es el otro); mismo formato que el de 24 hs
                 var users = p.StringList(def["usuarios"]);
                 var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]));
-                if (added is int n) Trace?.Invoke($"Log de la guild (energía sifonada): {users.Count} filas, {n} nuevas.");
-                else Trace?.Invoke($"Log de la guild: se ignora (pestaña {Siphoned.CurrentTab?.ToString() ?? "desconocida"}, no es la de energía sifonada).");
+                if (added is int n) Trace?.Invoke($"{def.Name} (energía sifonada): {users.Count} filas, {n} nuevas.");
+                else Trace?.Invoke($"{def.Name}: se ignora (pestaña {Siphoned.CurrentTab?.ToString() ?? "desconocida"}, listas {users.Count}/{p.LongList(def["cantidades"]).Count}/{p.LongList(def["fechas"]).Count}; " +
+                                   $"parámetros: {string.Join(", ", p.Select(kv => $"{kv.Key}={kv.Value?.GetType().Name ?? "null"}"))}).");
                 break;
         }
     }

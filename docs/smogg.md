@@ -90,5 +90,6 @@ Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pesta�
   El archivo acumula todo lo visto y al arrancar se vuelve a leer, así que reiniciar no duplica.
 - Cómo se lee: la petición `GetGuildAccountLogs` dice qué pestaña se abrió (solo vale `constantes.pestanaEnergiaSifonada`) y la respuesta
   trae usuarios, cantidades (× 10000) y fechas (ticks .NET). Igual que StatisticsAnalysis (`GuildController.AddSiphonedEnergyEntries`).
+- El log de 7 días llega por otra operación (`GetGuildAccountLogsLargeAmount`, 160 en el mapa, con los mismos parámetros que la de 24 hs; es una suposición hasta verla en el juego: con `--detalle` el programa muestra qué recibe y por qué lo ignora).
 - Pendiente de comprobar en el juego: el código de la operación (159, sale de sumar el corrimiento de +4 que ya tienen las demás operaciones
   del mapa respecto del enum de SA) y que la pestaña de energía siga siendo la 2.
