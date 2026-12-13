@@ -24,12 +24,13 @@ public static class Program
           AlbionRecolector --detalle          muestra más mensajes
 
         Envío directo a la web Smogg por internet (además de guardar en la carpeta):
-          AlbionRecolector --nube ENLACE      guarda el enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube)
-                                              y desde ahí manda solo lo que cambia cada vez que abrís el programa
+          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube),
+                                              por ejemplo el de clave personal para mandar también las pestañas del banco.
+                                              Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
           AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
           AlbionRecolector --probar-nube      manda una prueba a la web y dice si funciona (o por qué no)
           AlbionRecolector --sin-nube         esta vez no manda nada a internet
-          AlbionRecolector --nube-quitar      borra el enlace guardado
+          AlbionRecolector --nube-quitar      borra el enlace guardado (vuelve al público de fábrica)
 
         Necesita Npcap (https://npcap.com) instalado. Ctrl+C para salir.
         """;
@@ -87,7 +88,8 @@ public static class Program
         }
         else if (!opts.NoCloud)
         {
-            cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath);
+            // prioridad: --nube (acá arriba) > enlace guardado antes con --nube > enlace público de fábrica
+            cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath) ?? CloudConfig.FromLink(CloudConfig.DefaultPublicLink, out _);
         }
         CloudExporter? cloud = null;
         if (cloudCfg == null && !opts.NoCloud)

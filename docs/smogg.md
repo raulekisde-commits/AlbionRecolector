@@ -53,7 +53,7 @@ Además de guardar en la carpeta, el programa puede mandar datos a la web Smogg 
 Cómo se usa:
 1. En la web (Cargar logs → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
    Staff además crea **claves personales** (una por persona, revocables); su enlace manda también las pestañas.
-2. En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
+2. **No hace falta pasar nada para lo público:** el programa trae de fábrica el enlace público (`CloudConfig.DefaultPublicLink`), así que la party y los estimados se mandan solos. Solo se usa `--nube` para cambiarlo, por ejemplo por un enlace con clave personal (pestañas del banco). En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
    `--probar-nube` = manda una prueba y dice si la web la recibió (o por qué no); `--sin-publico` = no manda party ni estimados; `--sin-nube` = esa vez nada a internet; `--nube-quitar` = borra el enlace.
 3. En la web: **Traer estimados ahora** (o automático cada 15 min), **Traer pestañas del banco…** y, en CTA, **Party del recolector (nube)**.
 

@@ -21,6 +21,13 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
 
     public const string Prefix = "SMGR1.";
 
+    /// <summary>
+    /// Enlace público de la web Smogg (sin clave personal: solo party y estimados). Viene de fábrica para no tener que pasarlo a mano;
+    /// no tiene nada secreto (es la dirección de la web y su clave publishable, la misma que baja cualquiera que abre la página).
+    /// <c>--nube ENLACE</c> lo reemplaza (por ejemplo con el enlace con clave personal para mandar también las pestañas del banco).
+    /// </summary>
+    public const string DefaultPublicLink = "SMGR1.eyJ1IjoiaHR0cHM6Ly96cnVxZnNrbnByaWh1Y3B3dXVzYS5zdXBhYmFzZS5jbyIsImEiOiJzYl9wdWJsaXNoYWJsZV82a0RPdlRMYjBCVkMwT1RkYjVZWU1nX3FXNkdjWThJIiwiayI6IiJ9";
+
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AlbionRecolector", "nube.json");
 
