@@ -247,6 +247,16 @@ public class CloudTests
     }
 
     [Fact]
+    public void El_enlace_publico_de_fabrica_es_valido_y_no_trae_clave_personal()
+    {
+        var cfg = CloudConfig.FromLink(CloudConfig.DefaultPublicLink, out var err);
+        Assert.True(cfg != null, err);
+        Assert.False(cfg!.HasKey);
+        Assert.StartsWith("https://", cfg.Url);
+        Assert.EndsWith("/rest/v1/rpc/recolector_pub_push", cfg.PublicPushUrl);
+    }
+
+    [Fact]
     public void Enlace_publico_sin_clave_personal_y_identidad_de_la_instalacion()
     {
         var pub = new CloudConfig("https://abc.supabase.co", "sb_publishable_0123456789abcdef", "");
