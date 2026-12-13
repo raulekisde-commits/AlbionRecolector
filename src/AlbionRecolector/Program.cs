@@ -1,5 +1,6 @@
 using AlbionRecolector.Albion;
 using AlbionRecolector.Capture;
+using AlbionRecolector.Cloud;
 using AlbionRecolector.Export;
 using AlbionRecolector.Photon;
 using AlbionRecolector.Protocol;
@@ -19,6 +20,12 @@ public static class Program
           AlbionRecolector --pcap archivo     lee una captura grabada (para probar sin jugar)
           AlbionRecolector --carpeta DIR      guarda en DIR (por defecto %USERPROFILE%\Smogg-SA)
           AlbionRecolector --detalle          muestra más mensajes
+
+        Envío directo a la web Smogg por internet (además de guardar en la carpeta):
+          AlbionRecolector --nube ENLACE      guarda el enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube)
+                                              y desde ahí manda solo lo que cambia cada vez que abrís el programa
+          AlbionRecolector --sin-nube         esta vez no manda nada a internet
+          AlbionRecolector --nube-quitar      borra el enlace guardado
 
         Necesita Npcap (https://npcap.com) instalado. Ctrl+C para salir.
         """;
@@ -59,6 +66,27 @@ public static class Program
         folder.LoadInto(items, vaults, Log);
         var exporter = new SmoggExporter(dispatcher, folder, Log);
 
+        if (opts.CloudRemove)
+        {
+            if (File.Exists(CloudConfig.DefaultPath)) File.Delete(CloudConfig.DefaultPath);
+            Log("Se borró el enlace de la nube.");
+            return 0;
+        }
+        CloudConfig? cloudCfg = null;
+        if (opts.CloudLink != null)
+        {
+            cloudCfg = CloudConfig.FromLink(opts.CloudLink, out var err);
+            if (cloudCfg == null) { Log(err); return 1; }
+            cloudCfg.Save(CloudConfig.DefaultPath);
+            Log("Enlace guardado en " + CloudConfig.DefaultPath);
+        }
+        else if (!opts.NoCloud)
+        {
+            cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath);
+        }
+        CloudExporter? cloud = cloudCfg == null ? null : new CloudExporter(dispatcher, new CloudSender(cloudCfg), Log);
+        if (cloud != null) Log($"Mandando a la web Smogg ({new Uri(cloudCfg!.Url).Host}) solo lo que cambia.");
+
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
         var parserLock = new object();
         void OnUdp(ReadOnlyMemory<byte> payload)
@@ -72,6 +100,7 @@ public static class Program
         {
             capture.ReadFile(opts.PcapFile);
             ReportWritten(exporter.Flush(), party, Log);
+            if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
@@ -91,12 +120,26 @@ public static class Program
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 ReportWritten(exporter.Flush(), party, Log);
+                if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
             }
         }
-        catch (TaskCanceledException) { }
+        catch (OperationCanceledException) { }
 
         ReportWritten(exporter.Flush(), party, Log);
+        if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(10));
         return 0;
+    }
+
+    private static async Task FlushCloud(CloudExporter cloud, Action<string> log, TimeSpan limit, CancellationToken ct = default)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(limit);
+        try
+        {
+            var n = await cloud.FlushAsync(cts.Token);
+            if (n > 0) log($"Mandado a la web: {n} lote(s).");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }
     }
 
     private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, Action<string> log)
@@ -117,6 +160,9 @@ public static class Program
         public string? PcapFile { get; private set; }
         public string? Folder { get; private set; }
         public string? ProtocolMap { get; private set; }
+        public string? CloudLink { get; private set; }
+        public bool NoCloud { get; private set; }
+        public bool CloudRemove { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -133,6 +179,9 @@ public static class Program
                     case "--carpeta": o.Folder = Next(); break;
                     case "--protocol-map": o.ProtocolMap = Next(); break;
                     case "--detalle": o.Verbose = true; break;
+                    case "--nube": o.CloudLink = Next(); break;
+                    case "--sin-nube": o.NoCloud = true; break;
+                    case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
                 }
             }

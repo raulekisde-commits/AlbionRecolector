@@ -56,4 +56,5 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
 - `Protocol/`: `ProtocolMap` (lee `protocol-map.json`; el código pide eventos por nombre) y `Params` (lectura tolerante de parámetros).
 - `Albion/`: `AlbionDispatcher` (código 252/253 → lector), `PartyTracker`, `ItemTracker` (estimados), `VaultTracker` (pestañas), `GameData` (items.txt / world.txt de ao-bin-dumps).
 - `Export/`: `SmoggFolder` (formato de los JSON) y `SmoggExporter` (guarda lo que cambió cada 3 s).
+- `Cloud/`: `CloudConfig` (enlace SMGR1.), `CloudSender` (POST a `recolector_push` de Supabase) y `CloudExporter` (solo cambios, lotes, reintentos). Ver `docs/smogg.md`.
 - `Capture/`: `PcapCapture` (Npcap, solo escucha) y `UdpExtractor`.

@@ -1,0 +1,78 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AlbionRecolector.Cloud;
+
+/// <summary>
+/// A dónde y con qué clave se mandan los datos a la web Smogg. Todo viaja en un solo "enlace" que genera la web
+/// (Cargar logs → Recolector en la nube → Crear clave): <c>SMGR1.</c> + base64url({"u": url de Supabase, "a": clave pública, "k": clave de este usuario}).
+/// La clave pública (anon / publishable) es la misma que ya baja cualquiera que abre la web; la que manda es "k",
+/// que es personal, se puede revocar desde la web y solo sirve para guardar datos del recolector (nada más).
+/// </summary>
+public sealed record CloudConfig(string Url, string AnonKey, string Key)
+{
+    public const string Prefix = "SMGR1.";
+
+    public static string DefaultPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AlbionRecolector", "nube.json");
+
+    /// <summary>Endpoint de la función que recibe los datos.</summary>
+    public string PushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_push";
+
+    public static CloudConfig? FromLink(string? link, out string error)
+    {
+        error = string.Empty;
+        link = link?.Trim();
+        if (string.IsNullOrEmpty(link) || !link.StartsWith(Prefix, StringComparison.Ordinal))
+        {
+            error = "El enlace tiene que empezar con " + Prefix + " (copialo de la web Smogg: Cargar logs → Recolector en la nube).";
+            return null;
+        }
+        try
+        {
+            var b64 = link[Prefix.Length..].Replace('-', '+').Replace('_', '/');
+            b64 = b64.PadRight(b64.Length + (4 - b64.Length % 4) % 4, '=');
+            var o = JsonNode.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(b64)))?.AsObject();
+            var cfg = new CloudConfig(o?["u"]?.GetValue<string>() ?? "", o?["a"]?.GetValue<string>() ?? "", o?["k"]?.GetValue<string>() ?? "");
+            if (!Uri.TryCreate(cfg.Url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            {
+                error = "El enlace no trae una dirección https válida.";
+                return null;
+            }
+            if (cfg.AnonKey.Length < 16 || cfg.Key.Length < 16)
+            {
+                error = "Al enlace le faltan claves.";
+                return null;
+            }
+            return cfg;
+        }
+        catch (Exception e) when (e is FormatException or JsonException or InvalidOperationException or NullReferenceException)
+        {
+            error = "No se pudo leer el enlace (¿se cortó al copiarlo?).";
+            return null;
+        }
+    }
+
+    public static string ToLink(CloudConfig c)
+    {
+        var json = new JsonObject { ["u"] = c.Url, ["a"] = c.AnonKey, ["k"] = c.Key }.ToJsonString();
+        return Prefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    public static CloudConfig? Load(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? FromLink(File.ReadAllText(path), out _) : null;
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, ToLink(this));
+    }
+}

@@ -40,3 +40,28 @@ no las dos a la vez, porque escriben los mismos archivos.
 2. Bajar el `.exe` de GitHub → Actions → última ejecución de **build** → Artifacts → `albion-recolector-win-x64`.
 3. Abrirlo (como administrador si no ve paquetes) y jugar. `--adaptadores` lista las placas de red y
    `--adaptador N` elige una; `--carpeta DIR` guarda en otra carpeta; `--pcap archivo` lee una captura grabada.
+
+## Enviar directo a la web por internet (opcional)
+
+Además de guardar en la carpeta, el programa puede mandar los mismos datos a la web Smogg (Supabase), sin copiar archivos.
+
+1. La web (staff): **Cargar logs → Recolector en la nube → Crear clave** para cada persona. Sale un enlace `SMGR1.…` una sola vez.
+2. En la PC de esa persona, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
+   `--sin-nube` = esa vez no manda nada; `--nube-quitar` = borra el enlace.
+3. En la web: **Traer estimados ahora** (o automático cada 15 min), **Traer pestañas del banco…** y, en CTA, **Party del recolector (nube)**.
+
+Cómo se cuidan las limitaciones:
+
+| Limitación | Qué se hace |
+|---|---|
+| Que nadie más mande datos | Clave personal (48 hex) dentro del enlace; en la base solo está su hash; la staff la revoca desde la web. La función solo escribe en `recolector_data`. |
+| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda lo que cambió desde lo último que la web aceptó; la primera vez, lotes de 1500 ítems (~100 KB). Tope de 600 KB por envío en la base. |
+| Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s; la base corta en 30 por minuto por clave. |
+| Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min). Lo pendiente se recalcula, no se pierde nada. |
+| Clave inválida o revocada | Se avisa una vez y no se sigue mandando hasta tener un enlace nuevo. |
+| Pestañas y estimados viejos | La base junta por fecha: nunca pisa un dato nuevo con uno viejo. |
+
+Solo se manda lo mismo que ya iba a los archivos (party con equipo, estimados, pestañas del banco); nunca se modifica ni se reenvía nada del tráfico del juego.
+Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo que ya tiene más nuevo).
+
+Lado web: `recolector_v2/migracion_recolector_v20.sql` y `recolector-nube.js` en smogg-web-stock.
