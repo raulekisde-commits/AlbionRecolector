@@ -24,6 +24,7 @@ public static class Program
         Envío directo a la web Smogg por internet (además de guardar en la carpeta):
           AlbionRecolector --nube ENLACE      guarda el enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube)
                                               y desde ahí manda solo lo que cambia cada vez que abrís el programa
+          AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
           AlbionRecolector --sin-nube         esta vez no manda nada a internet
           AlbionRecolector --nube-quitar      borra el enlace guardado
 
@@ -84,8 +85,16 @@ public static class Program
         {
             cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath);
         }
-        CloudExporter? cloud = cloudCfg == null ? null : new CloudExporter(dispatcher, new CloudSender(cloudCfg), Log);
-        if (cloud != null) Log($"Mandando a la web Smogg ({new Uri(cloudCfg!.Url).Host}) solo lo que cambia.");
+        CloudExporter? cloud = null;
+        if (cloudCfg != null)
+        {
+            var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
+            cloud = new CloudExporter(dispatcher, new CloudSender(cloudCfg, install), Log) { SendPublic = !opts.NoPublic };
+            var host = new Uri(cloudCfg.Url).Host;
+            var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
+            var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
+            Log($"Web Smogg ({host}), solo lo que cambia: {pub}; {vaultsMsg}.");
+        }
 
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
         var parserLock = new object();
@@ -162,6 +171,7 @@ public static class Program
         public string? ProtocolMap { get; private set; }
         public string? CloudLink { get; private set; }
         public bool NoCloud { get; private set; }
+        public bool NoPublic { get; private set; }
         public bool CloudRemove { get; private set; }
 
         public static Options Parse(string[] args)
@@ -181,6 +191,7 @@ public static class Program
                     case "--detalle": o.Verbose = true; break;
                     case "--nube": o.CloudLink = Next(); break;
                     case "--sin-nube": o.NoCloud = true; break;
+                    case "--sin-publico": o.NoPublic = true; break;
                     case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
                 }

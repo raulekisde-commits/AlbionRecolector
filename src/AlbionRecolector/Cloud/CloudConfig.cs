@@ -7,11 +7,18 @@ namespace AlbionRecolector.Cloud;
 /// <summary>
 /// A dónde y con qué clave se mandan los datos a la web Smogg. Todo viaja en un solo "enlace" que genera la web
 /// (Cargar logs → Recolector en la nube → Crear clave): <c>SMGR1.</c> + base64url({"u": url de Supabase, "a": clave pública, "k": clave de este usuario}).
-/// La clave pública (anon / publishable) es la misma que ya baja cualquiera que abre la web; la que manda es "k",
-/// que es personal, se puede revocar desde la web y solo sirve para guardar datos del recolector (nada más).
+/// La clave pública (anon / publishable) es la misma que ya baja cualquiera que abre la web.
+/// "k" es la clave personal que crea staff: se puede revocar desde la web y solo sirve para mandar las pestañas del banco / cofre
+/// (datos restringidos). Si "k" viene vacía es el enlace público: con él cualquiera manda estimados y party (datos públicos).
+/// Hay dos tipos de datos:
+///  - públicos (estimados de ítems y party): los manda toda instalación, con o sin clave personal;
+///  - restringidos (pestañas del banco / cofre): solo con clave personal.
 /// </summary>
 public sealed record CloudConfig(string Url, string AnonKey, string Key)
 {
+    /// <summary>Tiene clave personal (puede mandar pestañas del banco).</summary>
+    public bool HasKey => Key.Length > 0;
+
     public const string Prefix = "SMGR1.";
 
     public static string DefaultPath =>
@@ -19,6 +26,9 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
 
     /// <summary>Endpoint de la función que recibe los datos.</summary>
     public string PushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_push";
+
+    /// <summary>Endpoint de los datos públicos (estimados y party): se identifica con el id y secreto de esta instalación.</summary>
+    public string PublicPushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_pub_push";
 
     public static CloudConfig? FromLink(string? link, out string error)
     {
@@ -40,7 +50,7 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
                 error = "El enlace no trae una dirección https válida.";
                 return null;
             }
-            if (cfg.AnonKey.Length < 16 || cfg.Key.Length < 16)
+            if (cfg.AnonKey.Length < 16 || (cfg.Key.Length is > 0 and < 16))
             {
                 error = "Al enlace le faltan claves.";
                 return null;

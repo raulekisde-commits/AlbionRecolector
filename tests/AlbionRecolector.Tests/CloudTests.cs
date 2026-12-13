@@ -21,6 +21,7 @@ public class CloudTests
         public List<(string Kind, JsonNode Payload)> Pushed { get; } = new();
         public Queue<PushResult> Script { get; } = new();
         public string LastError { get; private set; } = string.Empty;
+        public bool CanSendVaults { get; set; }
 
         public Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct)
         {
@@ -33,7 +34,7 @@ public class CloudTests
 
     private static readonly DateTime T0 = new(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
 
-    private static (AlbionDispatcher d, CloudExporter cloud, FakeSink sink, Action<TimeSpan> advance) Setup(List<string>? log = null)
+    private static (AlbionDispatcher d, CloudExporter cloud, FakeSink sink, Action<TimeSpan> advance) Setup(List<string>? log = null, bool sendPublic = true)
     {
         var now = T0;
         var game = new Game();
@@ -41,7 +42,7 @@ public class CloudTests
         var map = ProtocolMap.Load(FindRepoFile("protocol-map.json"));
         var d = new AlbionDispatcher(map, items, new VaultTracker(game, items), new PartyTracker(game), () => now);
         var sink = new FakeSink();
-        var cloud = new CloudExporter(d, sink, m => log?.Add(m), () => now, (_, _) => Task.CompletedTask);
+        var cloud = new CloudExporter(d, sink, m => log?.Add(m), () => now, (_, _) => Task.CompletedTask) { SendPublic = sendPublic };
         return (d, cloud, sink, t => now += t);
     }
 
@@ -90,6 +91,7 @@ public class CloudTests
         vault.Tabs.Add(tabA);
         vault.Tabs.Add(tabB);
 
+        sink.CanSendVaults = true;
         Assert.Equal(2, await cloud.FlushAsync(default));
         Assert.Equal(new[] { "party", "vaults" }, sink.Pushed.Select(p => p.Kind));
         Assert.Equal("Wuju", sink.Pushed[0].Payload["players"]![0]!["name"]!.GetValue<string>());
@@ -180,10 +182,87 @@ public class CloudTests
     {
         var h = new StubHandler { Status = (HttpStatusCode)status, Body = body };
         var cfg = new CloudConfig("https://abc.supabase.co", "anon-key-0123456789", "smgr_key-0123456789");
-        var sender = new CloudSender(cfg, h);
-        Assert.Equal(expected, await sender.PushAsync("party", new JsonObject { ["x"] = 1 }, default));
+        var install = new InstallId(Guid.Parse("11111111-2222-3333-4444-555555555555"), new string('f', 64));
+        var sender = new CloudSender(cfg, install, h);
+        Assert.Equal(expected, await sender.PushAsync("vaults", new JsonObject { ["x"] = 1 }, default));
         Assert.Equal("anon-key-0123456789", h.Last!.Headers.GetValues("apikey").Single());
-        Assert.Contains("\"p_kind\":\"party\"", h.LastBody);
+        Assert.EndsWith("/rpc/recolector_push", h.Last.RequestUri!.AbsolutePath);
+        Assert.Contains("\"p_kind\":\"vaults\"", h.LastBody);
         Assert.Contains("\"p_key\":\"smgr_key-0123456789\"", h.LastBody);
+        Assert.DoesNotContain("p_secret", h.LastBody);
+    }
+
+    [Fact]
+    public async Task Party_y_estimados_van_por_la_identidad_anonima_y_sin_clave_no_hay_pestanas()
+    {
+        var h = new StubHandler();
+        var install = new InstallId(Guid.Parse("11111111-2222-3333-4444-555555555555"), new string('f', 64));
+        var sender = new CloudSender(new CloudConfig("https://abc.supabase.co", "anon-key-0123456789", ""), install, h);
+        Assert.False(sender.CanSendVaults);
+
+        Assert.Equal(PushResult.Ok, await sender.PushAsync("est", new JsonObject { ["items"] = new JsonObject() }, default));
+        Assert.EndsWith("/rpc/recolector_pub_push", h.Last!.RequestUri!.AbsolutePath);
+        Assert.Contains("\"p_install\":\"11111111-2222-3333-4444-555555555555\"", h.LastBody);
+        Assert.Contains("\"p_secret\":\"" + new string('f', 64) + "\"", h.LastBody);
+        Assert.DoesNotContain("p_key", h.LastBody);
+
+        h.Last = null;
+        Assert.Equal(PushResult.Rejected, await sender.PushAsync("vaults", new JsonObject(), default));   // sin clave no sale nada
+        Assert.Null(h.Last);
+    }
+
+    [Fact]
+    public async Task Sin_clave_personal_no_manda_pestanas_y_con_sin_publico_solo_pestanas()
+    {
+        var (d, cloud, sink, _) = Setup();
+        d.Party.OnPartyJoined(new[] { Guid.NewGuid() }, new[] { "Wuju" }, T0);
+        d.Vaults.GetOrAddVault("3007", "Bank").Tabs.Add(new VaultTab { Guid = Guid.NewGuid(), Name = "Bank", LastUpdate = T0 });
+        Assert.Equal(1, await cloud.FlushAsync(default));                       // sin clave: solo la party
+        Assert.Equal("party", sink.Pushed.Single().Kind);
+
+        var (d2, cloud2, sink2, _) = Setup(sendPublic: false);
+        d2.Party.OnPartyJoined(new[] { Guid.NewGuid() }, new[] { "Wuju" }, T0);
+        d2.Items.SetEstimate("T4_BAG", 1, new Estimate(1, T0));
+        d2.Vaults.GetOrAddVault("3007", "Bank").Tabs.Add(new VaultTab { Guid = Guid.NewGuid(), Name = "Bank", LastUpdate = T0 });
+        sink2.CanSendVaults = true;
+        Assert.Equal(1, await cloud2.FlushAsync(default));
+        Assert.Equal("vaults", sink2.Pushed.Single().Kind);                     // --sin-publico: ni party ni estimados
+    }
+
+    [Fact]
+    public async Task Clave_personal_revocada_corta_las_pestanas_pero_no_lo_publico()
+    {
+        var (d, cloud, sink, advance) = Setup();
+        sink.CanSendVaults = true;
+        d.Vaults.GetOrAddVault("3007", "Bank").Tabs.Add(new VaultTab { Guid = Guid.NewGuid(), Name = "Bank", LastUpdate = T0 });
+        sink.Script.Enqueue(PushResult.Fatal);
+        await cloud.FlushAsync(default);
+        Assert.True(cloud.VaultsDisabled);
+        Assert.False(cloud.Disabled);
+
+        advance(TimeSpan.FromMinutes(1));
+        d.Items.SetEstimate("T4_BAG", 1, new Estimate(5, T0));
+        Assert.Equal(1, await cloud.FlushAsync(default));
+        Assert.Equal("est", sink.Pushed.Single().Kind);
+    }
+
+    [Fact]
+    public void Enlace_publico_sin_clave_personal_y_identidad_de_la_instalacion()
+    {
+        var pub = new CloudConfig("https://abc.supabase.co", "sb_publishable_0123456789abcdef", "");
+        var back = CloudConfig.FromLink(CloudConfig.ToLink(pub), out _);
+        Assert.NotNull(back);
+        Assert.False(back!.HasKey);
+        Assert.Null(CloudConfig.FromLink(CloudConfig.ToLink(pub with { Key = "corta" }), out _));   // una clave a medias no sirve
+
+        var path = Path.Combine(Path.GetTempPath(), "smogg-inst-" + Guid.NewGuid() + ".json");
+        try
+        {
+            var a = InstallId.LoadOrCreate(path);
+            var b = InstallId.LoadOrCreate(path);
+            Assert.Equal(a, b);                                   // queda guardada
+            Assert.True(a.Secret.Length >= 32);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
     }
 }

@@ -8,13 +8,16 @@ namespace AlbionRecolector.Cloud;
 
 /// <summary>
 /// Manda a la web Smogg (por internet) lo mismo que SmoggExporter guarda en la carpeta, pero solo lo que cambió desde el último envío
-/// que la web aceptó:
+/// que la web aceptó. Dos niveles:
+///  PÚBLICOS (los manda toda instalación, sin clave personal; la web los junta de todas):
 ///  - party:   completa (son pocos bytes), solo si cambió y como mucho cada 5 s.
-///  - vaults:  solo las pestañas nuevas o actualizadas, como mucho cada 10 s.
 ///  - est:     solo los estimados nuevos o con otro valor, en lotes de 1500 ítems (~100 KB), como mucho cada 30 s.
 ///             La primera vez se manda todo (~440 KB en 4-5 lotes); después casi nada.
+///  RESTRINGIDOS (solo con clave personal, creada por staff en la web):
+///  - vaults:  pestañas del banco / cofre: solo las nuevas o actualizadas, como mucho cada 10 s.
 /// Si falla (sin internet, la web ocupada, límite de envíos) no se pierde nada: lo pendiente se vuelve a calcular y se reintenta
-/// con espera creciente (5 s, 10 s, 20 s… hasta 5 min). Si la clave no sirve, se deja de mandar y se avisa una vez.
+/// con espera creciente (5 s, 10 s, 20 s… hasta 5 min). Si la web rechaza la clave personal, se dejan de mandar las pestañas
+/// (lo público sigue); si rechaza el envío público, se deja de mandar. Siempre se avisa una vez.
 /// </summary>
 public sealed class CloudExporter
 {
@@ -50,8 +53,14 @@ public sealed class CloudExporter
         _delay = delay ?? ((t, ct) => Task.Delay(t, ct));
     }
 
-    /// <summary>true si la clave fue rechazada: no se manda más hasta volver a abrir el programa.</summary>
+    /// <summary>true si se dejó de mandar todo (el envío público fue rechazado): no se manda más hasta volver a abrir el programa.</summary>
     public bool Disabled { get; private set; }
+
+    /// <summary>true si la clave personal fue rechazada (revocada): se siguen mandando los datos públicos, pero no las pestañas.</summary>
+    public bool VaultsDisabled { get; private set; }
+
+    /// <summary>Con false no se manda nada público (party y estimados): solo las pestañas, si hay clave.</summary>
+    public bool SendPublic { get; init; } = true;
 
     private sealed record Batch(string Kind, JsonNode Payload, string What, Action Commit);
 
@@ -76,9 +85,13 @@ public sealed class CloudExporter
                     if (_failures > 0) _log("Se recuperó la conexión con la web Smogg.");
                     _failures = 0;
                     break;
+                case PushResult.Fatal when b.Kind == "vaults":
+                    VaultsDisabled = true;
+                    _log($"La web Smogg rechazó tu clave personal ({_sink.LastError}): no se mandan más pestañas del banco. Pedí otra a staff y abrí el programa con --nube. La party y los estimados siguen.");
+                    break;
                 case PushResult.Fatal:
                     Disabled = true;
-                    _log($"La web Smogg rechazó la clave ({_sink.LastError}). Se deja de mandar. Pedí otro enlace en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
+                    _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
                     return sent;
                 default:
                     _failures++;
@@ -107,7 +120,7 @@ public sealed class CloudExporter
 
         lock (_d.Sync)
         {
-            if (Due("party", PartyEvery, now))
+            if (SendPublic && Due("party", PartyEvery, now))
             {
                 var players = _d.Party.Snapshot();
                 if (players.Count > 0)
@@ -118,7 +131,7 @@ public sealed class CloudExporter
                 }
             }
 
-            if (Due("vaults", VaultsEvery, now))
+            if (_sink.CanSendVaults && !VaultsDisabled && Due("vaults", VaultsEvery, now))
             {
                 _d.Vaults.ResolvePending(now);
                 var changed = new List<Vault>();
@@ -140,7 +153,7 @@ public sealed class CloudExporter
                 }
             }
 
-            if (Due("est", EstimatesEvery, now))
+            if (SendPublic && Due("est", EstimatesEvery, now))
             {
                 est = new();
                 foreach (var (name, byQ) in _d.Items.Estimates)
