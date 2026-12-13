@@ -29,14 +29,15 @@
   },
 
   "operaciones": {
-    "Join": { "codigo": 2, "params": { "objectId": 0, "guid": 1, "nombre": 2 } }
+    "Join": { "codigo": 2, "params": { "objectId": 0, "guid": 1, "nombre": 2 } },
+    "GetCharacterEquipment": { "codigo": 143, "params": { "guid": 0, "equipo": 1 } }
   },
 
   "datos": {
     "party": {
       "descripcion": "Miembros de la party y el equipo que se les vio. Sale en Party.json.",
-      "usa": ["Join", "PartyJoined", "PartyPlayerJoined", "PartyPlayerLeft", "PartyDisbanded", "NewCharacter", "CharacterEquipmentChanged"],
-      "fuente_sa": "Network/Events/Party*.cs, NewCharacterEvent.cs, CharacterEquipmentChangedEvent.cs, Operations/Responses/JoinResponse.cs"
+      "usa": ["Join", "GetCharacterEquipment", "PartyJoined", "PartyPlayerJoined", "PartyPlayerLeft", "PartyDisbanded", "NewCharacter", "CharacterEquipmentChanged"],
+      "fuente_sa": "Network/Events/Party*.cs, NewCharacterEvent.cs, CharacterEquipmentChangedEvent.cs, Operations/Responses/JoinResponse.cs, GetCharacterEquipmentResponse.cs"
     },
     "estimados": {
       "descripcion": "Estimated Market Value que manda el servidor con cada ítem (plata x 10000, por unidad y calidad). Sale en EstimatedMarketValues.json.",

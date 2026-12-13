@@ -79,6 +79,9 @@ public sealed class SmoggFolder
         [JsonPropertyName("at")] public string At { get; set; } = string.Empty;
         [JsonPropertyName("members")] public List<string> Members { get; set; } = new();
         [JsonPropertyName("players")] public List<PartyPlayerDto> Players { get; set; } = new();
+
+        /// <summary>Qué programa lo escribió (la web lo ignora; sirve para saber si lo hizo Smogg SA o este).</summary>
+        [JsonPropertyName("by")] public string By { get; set; } = "AlbionRecolector";
     }
 
     public sealed class PartyPlayerDto

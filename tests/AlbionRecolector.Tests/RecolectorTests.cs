@@ -175,6 +175,25 @@ public class RecolectorTests
     }
 
     [Fact]
+    public void Equipo_propio_al_inspeccionarse()
+    {
+        var (d, parser, _, _) = Setup();
+        var me = Guid.NewGuid();
+        var join = Map.Operation("Join");
+        var inspect = Map.Operation("GetCharacterEquipment");
+        parser.ReceiveUdpPayload(PhotonWriter.Packet(
+            PhotonWriter.Response(1, new() { [join["objectId"]] = 10L, [join["guid"]] = me.ToByteArray(), [join["nombre"]] = "Wujumecanicas", [Map.OperationCodeParam] = join.Code }),
+            Ev("PartyJoined", new() { ["guids"] = GuidBytes(me), ["nombres"] = new[] { "Wujumecanicas" } })));
+        Assert.Null(d.Party.Snapshot()[0].Equipment);
+
+        parser.ReceiveUdpPayload(PhotonWriter.Packet(
+            PhotonWriter.Response(1, new() { [inspect["guid"]] = me.ToByteArray(), [inspect["equipo"]] = new short[] { 200, 0, 201, 0, 0, 0, 0, 202, 0, 0 }, [Map.OperationCodeParam] = inspect.Code })));
+        var eq = d.Party.Snapshot()[0].Equipment!;
+        Assert.Equal("T8_2H_HOLYSTAFF@2", eq["mainHand"]);
+        Assert.Equal("T5_MOUNT_ARMORED_HORSE", eq["mount"]);
+    }
+
+    [Fact]
     public void Archivos_con_el_formato_que_lee_la_web()
     {
         var (d, parser, _, _) = Setup();
@@ -216,6 +235,7 @@ public class RecolectorTests
             Assert.Equal("2026-12-13T10:00:00Z", party.RootElement.GetProperty("at").GetString());
             Assert.Equal("Wuju", party.RootElement.GetProperty("members")[0].GetString());
             Assert.Equal("Wuju", party.RootElement.GetProperty("players")[0].GetProperty("name").GetString());
+            Assert.Equal("AlbionRecolector", party.RootElement.GetProperty("by").GetString());
 
             // al volver a abrir el programa se conserva lo guardado
             var game = new FakeGame();
