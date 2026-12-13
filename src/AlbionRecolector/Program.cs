@@ -27,6 +27,7 @@ public static class Program
           AlbionRecolector --nube ENLACE      guarda el enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube)
                                               y desde ahí manda solo lo que cambia cada vez que abrís el programa
           AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
+          AlbionRecolector --probar-nube      manda una prueba a la web y dice si funciona (o por qué no)
           AlbionRecolector --sin-nube         esta vez no manda nada a internet
           AlbionRecolector --nube-quitar      borra el enlace guardado
 
@@ -89,10 +90,23 @@ public static class Program
             cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath);
         }
         CloudExporter? cloud = null;
+        if (cloudCfg == null && !opts.NoCloud)
+        {
+            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Cargar logs → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
+        }
         if (cloudCfg != null)
         {
             var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
-            cloud = new CloudExporter(dispatcher, new CloudSender(cloudCfg, install), Log) { SendPublic = !opts.NoPublic };
+            var sender = new CloudSender(cloudCfg, install);
+            if (opts.ProbeCloud)
+            {
+                var r = await sender.PushAsync("est", new System.Text.Json.Nodes.JsonObject { ["items"] = new System.Text.Json.Nodes.JsonObject() }, CancellationToken.None);
+                Log(r == PushResult.Ok
+                    ? "Prueba OK: la web recibió el envío. Si la party no aparece, entrá a una party en el juego con el programa abierto."
+                    : $"Prueba FALLÓ ({r}): {sender.LastError}");
+                return r == PushResult.Ok ? 0 : 1;
+            }
+            cloud = new CloudExporter(dispatcher, sender, Log) { SendPublic = !opts.NoPublic };
             var host = new Uri(cloudCfg.Url).Host;
             var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
             var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
@@ -149,7 +163,7 @@ public static class Program
         try
         {
             var n = await cloud.FlushAsync(cts.Token);
-            if (n > 0) log($"Mandado a la web: {n} lote(s).");
+            if (n > 0) log($"Mandado a la web: {n} lote(s) (party / estimados / pestañas).");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }
     }
@@ -176,6 +190,7 @@ public static class Program
         public string? CloudLink { get; private set; }
         public bool NoCloud { get; private set; }
         public bool NoPublic { get; private set; }
+        public bool ProbeCloud { get; private set; }
         public bool CloudRemove { get; private set; }
 
         public static Options Parse(string[] args)
@@ -196,6 +211,7 @@ public static class Program
                     case "--nube": o.CloudLink = Next(); break;
                     case "--sin-nube": o.NoCloud = true; break;
                     case "--sin-publico": o.NoPublic = true; break;
+                    case "--probar-nube": o.ProbeCloud = true; break;
                     case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
                 }
