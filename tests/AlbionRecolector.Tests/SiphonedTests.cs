@@ -70,6 +70,20 @@ public class SiphonedTests
     }
 
     [Fact]
+    public void El_log_de_7_dias_usa_la_otra_operacion_y_tambien_se_guarda()
+    {
+        var (d, parser) = Setup();
+        var big = Map.Operation("GetGuildAccountLogsLargeAmount");
+        parser.ReceiveUdpPayload(PhotonWriter.Packet(PhotonWriter.Request(1, new() { [big["pestana"]] = EnergyTab, [Map.OperationCodeParam] = big.Code })));
+        parser.ReceiveUdpPayload(PhotonWriter.Packet(PhotonWriter.Response(1, new()
+        {
+            [big["usuarios"]] = new[] { "Wuju", "Ana" }, [big["cantidades"]] = new long[] { 30_0000, 5_0000 },
+            [big["fechas"]] = new[] { T(10, 0, 0), T(9, 0, 0) }, [Map.OperationCodeParam] = big.Code
+        })));
+        Assert.Equal(2, d.Siphoned.Entries.Count);
+    }
+
+    [Fact]
     public void Misma_cantidad_y_jugador_con_otra_fecha_se_guardan_las_dos()
     {
         var (d, parser) = Setup();
