@@ -1,0 +1,47 @@
+name: release
+
+# Al publicar un Release en GitHub, arma el .exe y lo adjunta como zip.
+on:
+  release:
+    types: [published]
+  # A mano: Actions -> release -> Run workflow. Compila main y adjunta el zip al release del tag indicado.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag del release donde adjuntar el .exe
+        default: v0.1.0
+        required: true
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || 'main' }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Pruebas
+        run: dotnet test AlbionRecolector.sln -c Release
+
+      - name: Armar el .exe (no necesita .NET instalado; sí Npcap)
+        run: dotnet publish src/AlbionRecolector/AlbionRecolector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+
+      - name: Comprimir
+        shell: pwsh
+        run: Compress-Archive -Path publish/* -DestinationPath AlbionRecolector-${{ env.TAG }}-win-x64.zip
+
+      - name: Adjuntar al release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ env.TAG }}" "AlbionRecolector-${{ env.TAG }}-win-x64.zip" --clobber

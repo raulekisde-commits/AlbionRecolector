@@ -30,7 +30,13 @@
 
   "operaciones": {
     "Join": { "codigo": 2, "params": { "objectId": 0, "guid": 1, "nombre": 2 } },
-    "GetCharacterEquipment": { "codigo": 143, "params": { "guid": 0, "equipo": 1 } }
+    "GetCharacterEquipment": { "codigo": 143, "params": { "guid": 0, "equipo": 1 } },
+    "GetGuildAccountLogs": { "codigo": 159, "params": { "pestana": 1, "usuarios": 0, "cantidades": 3, "fechas": 4 } },
+    "GetGuildAccountLogsLargeAmount": { "codigo": 160, "params": { "pestana": 1, "usuarios": 0, "cantidades": 3, "fechas": 4 } }
+  },
+
+  "constantes": {
+    "pestanaEnergiaSifonada": 2
   },
 
   "datos": {
@@ -48,6 +54,11 @@
       "descripcion": "Pestañas del banco y del cofre de la guild (nombre + contenido de cada una al abrirla). Sale en Vaults.json.",
       "usa": ["BankVaultInfo", "GuildVaultInfo", "AttachItemContainer", "New*Item"],
       "fuente_sa": "Network/Events/BankVaultInfoEvent.cs, GuildVaultInfoEvent.cs, AttachItemContainerEvent.cs, StorageHistory/VaultController.cs"
+    },
+    "energia_sifonada": {
+      "descripcion": "Log de la cuenta de la guild, pestaña de energía sifonada (al abrirlo en el juego). Sale en EnergiaSifonada.txt, solo local (no va a la nube). La petición trae la pestaña (param 'pestana'); solo vale la de constantes.pestanaEnergiaSifonada. La respuesta trae usuarios, cantidades (x10000) y fechas (ticks .NET UTC).",
+      "usa": ["GetGuildAccountLogs", "GetGuildAccountLogsLargeAmount"],
+      "fuente_sa": "Network/Operations/GetGuildAccountLogs*.cs, Handler/GetGuildAccountLogs*Handler.cs, Guild/GuildController.cs"
     }
   }
 }

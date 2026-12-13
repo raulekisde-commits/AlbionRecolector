@@ -17,6 +17,8 @@ public sealed class SmoggFolder
     public const string VaultsFile = "Vaults.json";
     public const string EstimatesFile = "EstimatedMarketValues.json";
     public const string PartyFile = "Party.json";
+    /// <summary>Log de energía sifonada de la guild, en el formato del log de Albion que carga el bot (solo local, por ahora no va a la web).</summary>
+    public const string SiphonedFile = "EnergiaSifonada.txt";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -191,6 +193,61 @@ public sealed class SmoggFolder
             log($"No se pudo leer {name} ({e.Message}); se va a reemplazar.");
             return null;
         }
+    }
+
+    // ---------- energía sifonada (texto con tabulaciones: "Date" "Player" "Reason" "Amount") ----------
+
+    public const string SiphonedHeader = "\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"";
+
+    public static string ToText(IReadOnlyList<SiphonedEntry> entries)
+    {
+        var sb = new System.Text.StringBuilder(SiphonedHeader).Append('\n');
+        foreach (var e in entries)
+        {
+            sb.Append('"').Append(e.WhenUtc.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)).Append("\"\t\"")
+              .Append(Clean(e.Player)).Append("\"\t\"").Append(e.Amount > 0 ? "Deposit" : "Withdrawal").Append("\"\t\"")
+              .Append(e.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\"\n");
+        }
+        return sb.ToString();
+    }
+
+    private static string Clean(string s) => s.Replace('"', '\'').Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+
+    /// <summary>Lee las filas de un EnergiaSifonada.txt anterior. El archivo guarda segundos enteros.</summary>
+    public static List<SiphonedEntry> ParseText(string text)
+    {
+        var result = new List<SiphonedEntry>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var cols = line.TrimEnd('\r').Split('\t').Select(c => c.Trim().Trim('"')).ToArray();
+            if (cols.Length < 4) continue;
+            if (!DateTime.TryParseExact(cols[0], "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var when)) continue;
+            if (!long.TryParse(cols[3], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var amount)) continue;
+            result.Add(new SiphonedEntry(when.Ticks, cols[1], amount));
+        }
+        return result;
+    }
+
+    public void LoadSiphoned(SiphonedTracker siphoned, Action<string> log)
+    {
+        var path = Path.Combine(Folder, SiphonedFile);
+        if (!File.Exists(path)) return;
+        try
+        {
+            var n = siphoned.Restore(ParseText(File.ReadAllText(path)));
+            if (n > 0) log($"Se cargaron {n} movimientos de energía sifonada de {SiphonedFile}.");
+        }
+        catch (IOException e) { log($"No se pudo leer {SiphonedFile} ({e.Message}); se va a reemplazar."); }
+    }
+
+    public void WriteText(string name, string text)
+    {
+        Directory.CreateDirectory(Folder);
+        var path = Path.Combine(Folder, name);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, text, new System.Text.UTF8Encoding(false));
+        File.Move(tmp, path, true);
     }
 
     // ---------- escribir ----------

@@ -40,3 +40,60 @@ no las dos a la vez, porque escriben los mismos archivos.
 2. Bajar el `.exe` de GitHub → Actions → última ejecución de **build** → Artifacts → `albion-recolector-win-x64`.
 3. Abrirlo (como administrador si no ve paquetes) y jugar. `--adaptadores` lista las placas de red y
    `--adaptador N` elige una; `--carpeta DIR` guarda en otra carpeta; `--pcap archivo` lee una captura grabada.
+
+## Enviar directo a la web por internet (opcional)
+
+Además de guardar en la carpeta, el programa puede mandar datos a la web Smogg (Supabase), sin copiar archivos. Hay **dos niveles**:
+
+| Nivel | Qué | Quién lo manda |
+|---|---|---|
+| **Público** | Estimados de ítems y party (con el equipo visto) | Cualquiera que ejecute el programa con el enlace público |
+| **Restringido** | Pestañas del banco / cofre de la guild | Solo quien tenga una clave personal creada por staff en la web |
+
+Cómo se usa:
+1. En la web (Cargar logs → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
+   Staff además crea **claves personales** (una por persona, revocables); su enlace manda también las pestañas.
+2. **No hace falta pasar nada para lo público:** el programa trae de fábrica el enlace público (`CloudConfig.DefaultPublicLink`), así que la party y los estimados se mandan solos. Solo se usa `--nube` para cambiarlo, por ejemplo por un enlace con clave personal (pestañas del banco). En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
+   `--probar-nube` = manda una prueba y dice si la web la recibió (o por qué no); `--sin-publico` = no manda party ni estimados; `--sin-nube` = esa vez nada a internet; `--nube-quitar` = borra el enlace.
+3. En la web: **Traer estimados ahora** (o automático cada 15 min), **Traer pestañas del banco…** y, en CTA, **Party del recolector (nube)**.
+
+**Lo público no lleva tu cuenta.** Cada instalación genera un id y un secreto al azar (`%APPDATA%\AlbionRecolector\instalacion.json`). La web guarda solo
+el hash del secreto: nadie puede escribir bajo el id de otra instalación, así que no se puede pisar la party ni los reportes de otra persona.
+Lo que se manda de la party son los nombres y el equipo que ve el juego; lo leen solo las cuentas de la guild.
+
+Cómo se cuidan las limitaciones:
+
+| Limitación | Qué se hace |
+|---|---|
+| Que no llenen la base de basura (el envío público no tiene login) | Validación estricta de nombres, calidades, fechas y valores; 300 KB por envío; 30 envíos/min por instalación; altas nuevas: 5 por hora por IP (dato de mejor esfuerzo), 30 por minuto en total y 3000 instalaciones máximo (se borran las inactivas hace 14 días); 60 000 filas de estimados. |
+| Que alguien falsee un precio | Por ítem y calidad se guardan los 5 reportes más nuevos de instalaciones distintas y la web usa la **mediana**. Una instalación no puede mover el valor. |
+| Pestañas del banco | Solo con clave personal (hash en la base, revocable). La función rechaza party/estimados con esa clave y los públicos no pueden escribir pestañas. |
+| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda lo que cambió desde lo último que la web aceptó; la primera vez, lotes de 1500 ítems (~100 KB). |
+| Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
+| Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min). Lo pendiente se recalcula, no se pierde nada. |
+| Clave personal revocada | Se avisa una vez y dejan de mandarse las pestañas; la party y los estimados siguen. |
+
+Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo ya conocido).
+
+Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pestañas) y `migracion_recolector_v21.sql` (público) y `recolector-nube.js`.
+
+## Energía sifonada (solo archivo, por ahora)
+
+`EnergiaSifonada.txt` en la misma carpeta. **No va a la nube ni a la web**: es para comprobar a mano que los datos salen bien.
+
+- Se llena al abrir en el juego el **log de la cuenta de la guild** (ventana de la guild → pestaña de energía sifonada). Hay que ir
+  pasando las páginas del log: cada página que el servidor manda se suma.
+- Formato igual al log de Albion que ya carga el bot (`/eco embo cargar-dia`): tabulaciones, `"Date"` `"Player"` `"Reason"` `"Amount"`,
+  fecha UTC `AAAA-MM-DD HH:MM:SS`, cantidad con signo (`Deposit` +, `Withdrawal` −), de la fila más vieja a la más nueva.
+  El juego no manda el motivo: se deduce del signo.
+- Sin repetidos: si abrís el log varias veces o recorrés páginas que se pisan, una fila (jugador + cantidad + segundo) entra una sola vez.
+  El archivo acumula todo lo visto y al arrancar se vuelve a leer, así que reiniciar no duplica.
+- Cómo se lee: la petición `GetGuildAccountLogs` dice qué pestaña se abrió (solo vale `constantes.pestanaEnergiaSifonada`) y la respuesta
+  trae usuarios, cantidades (× 10000) y fechas (ticks .NET). Igual que StatisticsAnalysis (`GuildController.AddSiphonedEnergyEntries`).
+- El log de 7 días llega por otra operación (`GetGuildAccountLogsLargeAmount`, 160 en el mapa, con los mismos parámetros que la de 24 hs; es una suposición hasta verla en el juego: con `--detalle` el programa muestra qué recibe y por qué lo ignora).
+- Pendiente de comprobar en el juego: el código de la operación (159, sale de sumar el corrimiento de +4 que ya tienen las demás operaciones
+  del mapa respecto del enum de SA) y que la pestaña de energía siga siendo la 2.
+
+## Vincular con el login de Discord (`--login`)
+
+`AlbionRecolector.exe --login` abre la web Smogg con `?vincular=PUERTO&state=CÓDIGO`. La persona entra con Discord y toca «Vincular recolector». La web llama a `recolector_link_login` (migración v23 de smogg-web-stock): si la cuenta es staff crea una clave personal y la entrega; si es miembro sin permiso entrega el enlace público. La entrega es un POST a `http://127.0.0.1:PUERTO/cb` (el programa escucha solo en esa PC, con el código de un solo uso) y se guarda en `%APPDATA%\AlbionRecolector\nube.json`, igual que `--nube`. `--nube ENLACE` con clave manual sigue funcionando. `--web URL` cambia la dirección de la web.

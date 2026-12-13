@@ -1,5 +1,6 @@
 using AlbionRecolector.Albion;
 using AlbionRecolector.Capture;
+using AlbionRecolector.Cloud;
 using AlbionRecolector.Export;
 using AlbionRecolector.Photon;
 using AlbionRecolector.Protocol;
@@ -11,6 +12,8 @@ public static class Program
     private const string Help = """
         AlbionRecolector: lee de forma pasiva el tráfico de Albion Online y guarda para la web Smogg
         la party, los estimados de los ítems y las pestañas del banco / cofre de la guild.
+        Además guarda, solo en la carpeta (no se manda a internet), el log de energía sifonada
+        de la guild en EnergiaSifonada.txt: se llena al abrir en el juego el log de la cuenta de la guild.
 
         Uso:
           AlbionRecolector                    escucha todos los adaptadores de red
@@ -26,6 +29,18 @@ public static class Program
         Con ExitLag u otra VPN de juegos: dejá el programa en el adaptador por defecto (escucha todos,
         incluidos los virtuales). Si a los 20 segundos de entrar al juego no llega nada, el programa avisa.
 
+        Envío directo a la web Smogg por internet (además de guardar en la carpeta):
+          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube),
+                                              por ejemplo el de clave personal para mandar también las pestañas del banco.
+                                              Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
+          AlbionRecolector --login            abre la web, entrás con Discord, tocás «Vincular recolector» y listo: guarda tu clave
+                                              solo (con la clave personal si tu cuenta es de staff; si no, el enlace público).
+                                              No hace falta copiar nada a mano. Usá --web URL si la web está en otra dirección.
+          AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
+          AlbionRecolector --probar-nube      manda una prueba a la web y dice si funciona (o por qué no)
+          AlbionRecolector --sin-nube         esta vez no manda nada a internet
+          AlbionRecolector --nube-quitar      borra el enlace guardado (vuelve al público de fábrica)
+
         Necesita Npcap (https://npcap.com) instalado. Ctrl+C para salir.
         """;
 
@@ -39,6 +54,21 @@ public static class Program
         {
             var devices = PcapCapture.Devices();
             for (int i = 0; i < devices.Count; i++) Console.WriteLine($"{i}: {PcapCapture.Describe(devices[i])}");
+            return 0;
+        }
+
+        if (opts.Login)
+        {
+            if (!LoginFlow.IsValidWebUrl(opts.WebUrl ?? LoginFlow.DefaultWebUrl, out var web)) { Log("La dirección de la web tiene que ser https://…"); return 1; }
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
+            var linked = await LoginFlow.RunAsync(web, Log, LoginFlow.OpenBrowser, TimeSpan.FromMinutes(5), cancel.Token);
+            if (linked == null) return 1;
+            linked.Save(CloudConfig.DefaultPath);
+            Log(linked.HasKey
+                ? "Vinculado con tu cuenta: además de party y estimados, se mandan las pestañas del banco. Guardado en " + CloudConfig.DefaultPath
+                : "Vinculado: tu cuenta no está autorizada para las pestañas, así que se manda party y estimados. Guardado en " + CloudConfig.DefaultPath);
+            Log("Ya podés abrir AlbionRecolector normalmente.");
             return 0;
         }
 
@@ -63,7 +93,51 @@ public static class Program
 
         var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.DefaultFolder);
         folder.LoadInto(items, vaults, Log);
+        folder.LoadSiphoned(dispatcher.Siphoned, Log);
         var exporter = new SmoggExporter(dispatcher, folder, Log);
+
+        if (opts.CloudRemove)
+        {
+            if (File.Exists(CloudConfig.DefaultPath)) File.Delete(CloudConfig.DefaultPath);
+            Log("Se borró el enlace de la nube.");
+            return 0;
+        }
+        CloudConfig? cloudCfg = null;
+        if (opts.CloudLink != null)
+        {
+            cloudCfg = CloudConfig.FromLink(opts.CloudLink, out var err);
+            if (cloudCfg == null) { Log(err); return 1; }
+            cloudCfg.Save(CloudConfig.DefaultPath);
+            Log("Enlace guardado en " + CloudConfig.DefaultPath);
+        }
+        else if (!opts.NoCloud)
+        {
+            // prioridad: --nube (acá arriba) > enlace guardado antes con --nube > enlace público de fábrica
+            cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath) ?? CloudConfig.FromLink(CloudConfig.DefaultPublicLink, out _);
+        }
+        CloudExporter? cloud = null;
+        if (cloudCfg == null && !opts.NoCloud)
+        {
+            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Cargar logs → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
+        }
+        if (cloudCfg != null)
+        {
+            var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
+            var sender = new CloudSender(cloudCfg, install);
+            if (opts.ProbeCloud)
+            {
+                var r = await sender.PushAsync("est", new System.Text.Json.Nodes.JsonObject { ["items"] = new System.Text.Json.Nodes.JsonObject() }, CancellationToken.None);
+                Log(r == PushResult.Ok
+                    ? "Prueba OK: la web recibió el envío. Si la party no aparece, entrá a una party en el juego con el programa abierto."
+                    : $"Prueba FALLÓ ({r}): {sender.LastError}");
+                return r == PushResult.Ok ? 0 : 1;
+            }
+            cloud = new CloudExporter(dispatcher, sender, Log) { SendPublic = !opts.NoPublic };
+            var host = new Uri(cloudCfg.Url).Host;
+            var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
+            var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
+            Log($"Web Smogg ({host}), solo lo que cambia: {pub}; {vaultsMsg}.");
+        }
 
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
         var parserLock = new object();
@@ -78,7 +152,8 @@ public static class Program
         if (opts.PcapFile != null)
         {
             capture.ReadFile(opts.PcapFile);
-            ReportWritten(exporter.Flush(), party, Log);
+            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
+            if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
@@ -101,7 +176,8 @@ public static class Program
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
-                ReportWritten(exporter.Flush(), party, Log);
+                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
+                if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
 
                 int total = capture.TotalAlbionPackets;
                 if (total > 0 && !reportedFirst)
@@ -124,18 +200,32 @@ public static class Program
                 }
             }
         }
-        catch (TaskCanceledException) { }
+        catch (OperationCanceledException) { }
 
-        ReportWritten(exporter.Flush(), party, Log);
+        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
+        if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(10));
         return 0;
     }
 
-    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, Action<string> log)
+    private static async Task FlushCloud(CloudExporter cloud, Action<string> log, TimeSpan limit, CancellationToken ct = default)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(limit);
+        try
+        {
+            var n = await cloud.FlushAsync(cts.Token);
+            if (n > 0) log($"Mandado a la web: {n} lote(s) (party / estimados / pestañas).");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }
+    }
+
+    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, SiphonedTracker siphoned, Action<string> log)
     {
         if (files.Contains(SmoggFolder.PartyFile))
         {
             log($"Party ({party.MemberNames.Count}): {string.Join(", ", party.MemberNames)}");
         }
+        if (files.Contains(SmoggFolder.SiphonedFile)) log($"Energía sifonada: {siphoned.Entries.Count} movimientos en total.");
         if (files.Count > 0) log($"Guardado: {string.Join(", ", files)}");
     }
 
@@ -150,6 +240,13 @@ public static class Program
         public string? PcapFile { get; private set; }
         public string? Folder { get; private set; }
         public string? ProtocolMap { get; private set; }
+        public string? CloudLink { get; private set; }
+        public bool NoCloud { get; private set; }
+        public bool NoPublic { get; private set; }
+        public bool ProbeCloud { get; private set; }
+        public bool CloudRemove { get; private set; }
+        public bool Login { get; private set; }
+        public string? WebUrl { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -168,6 +265,13 @@ public static class Program
                     case "--detalle": o.Verbose = true; break;
                     case "--diagnostico": o.Diagnostic = true; break;
                     case "--puertos": o.Ports = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToList(); break;
+                    case "--nube": o.CloudLink = Next(); break;
+                    case "--sin-nube": o.NoCloud = true; break;
+                    case "--sin-publico": o.NoPublic = true; break;
+                    case "--probar-nube": o.ProbeCloud = true; break;
+                    case "--login": o.Login = true; break;
+                    case "--web": o.WebUrl = Next(); break;
+                    case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
                 }
             }
