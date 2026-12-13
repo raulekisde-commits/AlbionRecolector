@@ -28,3 +28,8 @@ El `.exe` para Windows lo arma GitHub Actions (workflow `build`).
 
 ## Reglas
 Solo lectura pasiva de tráfico: nunca modificar ni inyectar paquetes. Ver `CLAUDE.md`.
+
+## Con ExitLag u otra VPN de juegos
+
+El recolector escucha todos los adaptadores que no son loopback (incluidos los virtuales de ExitLag/TAP/Wintun), con o sin IP, y descarta el paquete duplicado si se ve en dos adaptadores a la vez. Solo escucha, nunca envía ni modifica nada.
+Si no llega nada: abrí ExitLag y el juego antes que el programa, y si sigue igual corré `AlbionRecolector --diagnostico` (cuenta los puertos UDP por adaptador) y mandá la salida. `--puertos 5055,5056` cambia los puertos a escuchar.

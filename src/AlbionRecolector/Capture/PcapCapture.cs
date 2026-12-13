@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SharpPcap;
 using SharpPcap.LibPcap;
 
@@ -12,14 +13,34 @@ public sealed class PcapCapture : IDisposable
     private readonly IReadOnlyList<int> _ports;
     private readonly Action<ReadOnlyMemory<byte>> _onUdpPayload;
     private readonly List<ICaptureDevice> _open = new();
+    private readonly bool _diagnostic;
+    private readonly ConcurrentDictionary<string, int> _albionPackets = new();
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, int>> _udpFlows = new();
+    private readonly object _dedupeLock = new();
+    private (int Hash, string Device, long Ticks) _last;
 
-    public PcapCapture(IReadOnlyList<int> ports, Action<ReadOnlyMemory<byte>> onUdpPayload)
+    /// <param name="diagnostic">Si es true escucha todo el UDP (sin filtro de puertos) solo para contar
+    /// por qué puertos pasa el tráfico; a la lectura de Albion solo llegan los paquetes de los puertos conocidos.</param>
+    public PcapCapture(IReadOnlyList<int> ports, Action<ReadOnlyMemory<byte>> onUdpPayload, bool diagnostic = false)
     {
         _ports = ports;
         _onUdpPayload = onUdpPayload;
+        _diagnostic = diagnostic;
     }
 
-    public string Filter => $"udp and ({string.Join(" or ", _ports.Select(p => $"port {p}"))})";
+    public string Filter => _diagnostic
+        ? "udp"
+        : $"udp and ({string.Join(" or ", _ports.Select(p => $"port {p}"))})";
+
+    /// <summary>Paquetes de Albion recibidos por adaptador (nombre -> cantidad).</summary>
+    public IReadOnlyDictionary<string, int> AlbionPacketsByDevice => _albionPackets;
+    public int TotalAlbionPackets => _albionPackets.Values.Sum();
+
+    /// <summary>Los 5 flujos UDP más activos de cada adaptador (solo con diagnostic).</summary>
+    public IEnumerable<string> TopUdpFlows() =>
+        _udpFlows.SelectMany(d => d.Value
+            .OrderByDescending(f => f.Value).Take(5)
+            .Select(f => $"{d.Key}: puerto {f.Key} = {f.Value} paquetes"));
 
     public static IReadOnlyList<LibPcapLiveDevice> Devices() => LibPcapLiveDeviceList.Instance.ToList();
 
@@ -33,7 +54,9 @@ public sealed class PcapCapture : IDisposable
         var devices = Devices();
         IEnumerable<LibPcapLiveDevice> chosen = deviceIndex is int i
             ? devices.Skip(i).Take(1)
-            : devices.Where(d => !d.Loopback && d.Addresses.Any(a => a.Addr?.ipAddress != null));
+            // Todos los adaptadores que no son loopback, tengan IP o no: los túneles de gaming
+            // (ExitLag, WireGuard, TAP/Wintun) crean adaptadores virtuales y no siempre muestran IP.
+            : devices.Where(d => !d.Loopback);
 
         foreach (var device in chosen)
         {
@@ -44,7 +67,7 @@ public sealed class PcapCapture : IDisposable
                 device.OnPacketArrival += OnPacket;
                 device.StartCapture();
                 _open.Add(device);
-                log($"Escuchando: {Describe(device)}");
+                log($"Escuchando: {Describe(device)}{(device.Interface?.FriendlyName == null ? string.Empty : $" (id {device.Name})")}");
             }
             catch (Exception e) when (e is PcapException or DeviceNotReadyException or InvalidOperationException)
             {
@@ -67,10 +90,41 @@ public sealed class PcapCapture : IDisposable
     private void OnPacket(object sender, PacketCapture e)
     {
         var raw = e.GetPacket();
-        if (UdpExtractor.TryGetUdp((int)raw.LinkLayerType, raw.Data, out var udp)
-            && (_ports.Contains(udp.SourcePort) || _ports.Contains(udp.DestinationPort)))
+        if (!UdpExtractor.TryGetUdp((int)raw.LinkLayerType, raw.Data, out var udp)) return;
+        string device = (sender as ICaptureDevice)?.Name ?? "?";
+
+        if (_diagnostic)
         {
-            _onUdpPayload(udp.Payload.ToArray());
+            var flows = _udpFlows.GetOrAdd(device, _ => new ConcurrentDictionary<string, int>());
+            int port = _ports.Contains(udp.SourcePort) ? udp.SourcePort
+                : _ports.Contains(udp.DestinationPort) ? udp.DestinationPort
+                : Math.Min(udp.SourcePort, udp.DestinationPort);
+            flows.AddOrUpdate(port.ToString(), 1, (_, n) => n + 1);
+        }
+
+        if (!_ports.Contains(udp.SourcePort) && !_ports.Contains(udp.DestinationPort)) return;
+
+        var payload = udp.Payload.ToArray();
+        if (IsDuplicateFromOtherAdapter(device, payload)) return;
+        _albionPackets.AddOrUpdate(device, 1, (_, n) => n + 1);
+        _onUdpPayload(payload);
+    }
+
+    /// <summary>
+    /// Con una VPN el mismo paquete puede verse en el adaptador virtual y en el físico. Si llega idéntico
+    /// por otro adaptador en menos de 50 ms se descarta para no procesarlo dos veces.
+    /// </summary>
+    private bool IsDuplicateFromOtherAdapter(string device, byte[] payload)
+    {
+        var hash = new HashCode();
+        hash.AddBytes(payload);
+        int h = hash.ToHashCode();
+        long now = Environment.TickCount64;
+        lock (_dedupeLock)
+        {
+            bool dup = _last.Hash == h && _last.Device != device && now - _last.Ticks < 50;
+            _last = (h, device, now);
+            return dup;
         }
     }
 
