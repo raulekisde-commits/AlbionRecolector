@@ -39,7 +39,8 @@ public sealed class ProtocolMap
         IReadOnlyList<int> udpPorts,
         byte eventCodeParam,
         byte operationCodeParam,
-        string? syncedWithSa)
+        string? syncedWithSa,
+        IReadOnlyDictionary<string, int> constants)
     {
         _events = events;
         _operations = operations;
@@ -49,7 +50,15 @@ public sealed class ProtocolMap
         EventCodeParam = eventCodeParam;
         OperationCodeParam = operationCodeParam;
         SyncedWithSa = syncedWithSa;
+        Constants = constants;
     }
+
+    /// <summary>Valores sueltos que también cambian con los parches (sección "constantes").</summary>
+    public IReadOnlyDictionary<string, int> Constants { get; }
+
+    public int Constant(string name) => Constants.TryGetValue(name, out var v)
+        ? v
+        : throw new KeyNotFoundException($"protocol-map.json: falta la constante \"{name}\"");
 
     public IReadOnlyList<int> UdpPorts { get; }
     public byte EventCodeParam { get; }
@@ -92,7 +101,10 @@ public sealed class ProtocolMap
             ports,
             (byte)root.GetProperty("parametro_codigo_evento").GetInt32(),
             (byte)root.GetProperty("parametro_codigo_operacion").GetInt32(),
-            sa);
+            sa,
+            root.TryGetProperty("constantes", out var cs)
+                ? cs.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetInt32())
+                : new Dictionary<string, int>());
     }
 
     private static Dictionary<string, MessageDef> ReadDefs(JsonElement root, string section)

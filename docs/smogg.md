@@ -76,3 +76,19 @@ Cómo se cuidan las limitaciones:
 Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo ya conocido).
 
 Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pestañas) y `migracion_recolector_v21.sql` (público) y `recolector-nube.js`.
+
+## Energía sifonada (solo archivo, por ahora)
+
+`EnergiaSifonada.txt` en la misma carpeta. **No va a la nube ni a la web**: es para comprobar a mano que los datos salen bien.
+
+- Se llena al abrir en el juego el **log de la cuenta de la guild** (ventana de la guild → pestaña de energía sifonada). Hay que ir
+  pasando las páginas del log: cada página que el servidor manda se suma.
+- Formato igual al log de Albion que ya carga el bot (`/eco embo cargar-dia`): tabulaciones, `"Date"` `"Player"` `"Reason"` `"Amount"`,
+  fecha UTC `AAAA-MM-DD HH:MM:SS`, cantidad con signo (`Deposit` +, `Withdrawal` −), de la fila más vieja a la más nueva.
+  El juego no manda el motivo: se deduce del signo.
+- Sin repetidos: si abrís el log varias veces o recorrés páginas que se pisan, una fila (jugador + cantidad + segundo) entra una sola vez.
+  El archivo acumula todo lo visto y al arrancar se vuelve a leer, así que reiniciar no duplica.
+- Cómo se lee: la petición `GetGuildAccountLogs` dice qué pestaña se abrió (solo vale `constantes.pestanaEnergiaSifonada`) y la respuesta
+  trae usuarios, cantidades (× 10000) y fechas (ticks .NET). Igual que StatisticsAnalysis (`GuildController.AddSiphonedEnergyEntries`).
+- Pendiente de comprobar en el juego: el código de la operación (159, sale de sumar el corrimiento de +4 que ya tienen las demás operaciones
+  del mapa respecto del enum de SA) y que la pestaña de energía siga siendo la 2.

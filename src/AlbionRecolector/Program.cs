@@ -12,6 +12,8 @@ public static class Program
     private const string Help = """
         AlbionRecolector: lee de forma pasiva el tráfico de Albion Online y guarda para la web Smogg
         la party, los estimados de los ítems y las pestañas del banco / cofre de la guild.
+        Además guarda, solo en la carpeta (no se manda a internet), el log de energía sifonada
+        de la guild en EnergiaSifonada.txt: se llena al abrir en el juego el log de la cuenta de la guild.
 
         Uso:
           AlbionRecolector                    escucha todos los adaptadores de red
@@ -65,6 +67,7 @@ public static class Program
 
         var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.DefaultFolder);
         folder.LoadInto(items, vaults, Log);
+        folder.LoadSiphoned(dispatcher.Siphoned, Log);
         var exporter = new SmoggExporter(dispatcher, folder, Log);
 
         if (opts.CloudRemove)
@@ -108,7 +111,7 @@ public static class Program
         if (opts.PcapFile != null)
         {
             capture.ReadFile(opts.PcapFile);
-            ReportWritten(exporter.Flush(), party, Log);
+            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
             if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
@@ -128,13 +131,13 @@ public static class Program
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
-                ReportWritten(exporter.Flush(), party, Log);
+                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
                 if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
             }
         }
         catch (OperationCanceledException) { }
 
-        ReportWritten(exporter.Flush(), party, Log);
+        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
         if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(10));
         return 0;
     }
@@ -151,12 +154,13 @@ public static class Program
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }
     }
 
-    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, Action<string> log)
+    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, SiphonedTracker siphoned, Action<string> log)
     {
         if (files.Contains(SmoggFolder.PartyFile))
         {
             log($"Party ({party.MemberNames.Count}): {string.Join(", ", party.MemberNames)}");
         }
+        if (files.Contains(SmoggFolder.SiphonedFile)) log($"Energía sifonada: {siphoned.Entries.Count} movimientos en total.");
         if (files.Count > 0) log($"Guardado: {string.Join(", ", files)}");
     }
 
