@@ -5,8 +5,10 @@ public sealed record PartyPlayer(string Name, IReadOnlyDictionary<string, string
 
 /// <summary>
 /// La party actual, como la pestaña Party de StatisticsAnalysis: quién está (PartyJoined / PartyPlayerJoined /
-/// PartyPlayerLeft / PartyDisbanded) y qué tiene puesto cada uno (NewCharacter al verlo cerca y
-/// CharacterEquipmentChanged cuando se cambia algo; lo propio llega con el id de objeto del Join).
+/// PartyPlayerLeft / PartyDisbanded) y qué tiene puesto cada uno (NewCharacter al verlo cerca,
+/// CharacterEquipmentChanged cuando se cambia algo y GetCharacterEquipment al inspeccionarlo).
+/// Lo propio: el servidor no lo manda al entrar; llega al cambiarse una pieza (con el id de objeto del Join)
+/// o al inspeccionarse uno mismo. Lo mismo pasa en StatisticsAnalysis.
 /// </summary>
 public sealed class PartyTracker
 {
@@ -87,6 +89,14 @@ public sealed class PartyTracker
         if (string.IsNullOrWhiteSpace(name)) return;
         if (objectId is long id) _nameByObjectId[id] = name;
         SetEquipment(name, equipment, nowUtc);
+    }
+
+    /// <summary>Equipo que llega al inspeccionar a un jugador (identificado por guid).</summary>
+    public void OnInspected(Guid? guid, IReadOnlyList<long> equipment, DateTime nowUtc)
+    {
+        if (guid is not Guid g || g == Guid.Empty) return;
+        var name = LocalGuid == g ? LocalName : _members.FirstOrDefault(m => m.Guid == g).Name;
+        if (!string.IsNullOrWhiteSpace(name)) SetEquipment(name, equipment, nowUtc);
     }
 
     public void OnEquipmentChanged(long? objectId, IReadOnlyList<long> equipment, DateTime nowUtc)

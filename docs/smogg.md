@@ -21,12 +21,14 @@ no las dos a la vez, porque escriben los mismos archivos.
   abrirla. La web no lo usa todavía; la consola lo muestra al abrir cada pestaña.
 - No guarda `BlackMarketHistory.json` (no se pidió). La web sigue funcionando sin ese archivo.
 - Al arrancar lee lo que ya había en la carpeta, para no perder lo que guardó Smogg SA.
+- `Party.json` lleva `"by": "AlbionRecolector"` para saber qué programa lo escribió.
 
 ## Cómo se lee cada dato (códigos en `protocol-map.json`)
 
 - **Party**: `PartyJoined` (lista de guids y nombres), `PartyPlayerJoined`, `PartyPlayerLeft`, `PartyDisbanded`.
-  El equipo sale de `NewCharacter` (al ver a alguien cerca) y `CharacterEquipmentChanged`; el propio, del id
-  de objeto que llega en la respuesta de `Join`. El número de ítem se traduce con `items.txt` de ao-bin-dumps.
+  El equipo sale de `NewCharacter` (al ver a alguien cerca), `CharacterEquipmentChanged` y la respuesta de
+  `GetCharacterEquipment` (al inspeccionar a alguien). **El equipo propio** el servidor no lo manda al entrar
+  al mapa: aparece cuando te cambiás alguna pieza o te inspeccionás a vos mismo (igual que en StatisticsAnalysis). El número de ítem se traduce con `items.txt` de ao-bin-dumps.
 - **Estimados**: cada `New*Item` trae el estimado por unidad en plata × 10000. Calidad: en `NewEquipmentItem`
   llega 1..5 (se guarda 0..4, como StatisticsAnalysis); el resto va sin calidad (-1).
 - **Pestañas**: `BankVaultInfo` / `GuildVaultInfo` traen el lugar (`guid@número de mapa`) y la lista de pestañas;

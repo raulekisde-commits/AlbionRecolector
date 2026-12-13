@@ -78,10 +78,16 @@ public sealed class AlbionDispatcher
 
     private void HandleResponse(MessageDef def, IReadOnlyDictionary<byte, object?> p)
     {
-        if (def.Name == "Join")
+        switch (def.Name)
         {
-            Party.OnJoin(p.Long(def["objectId"]), p.Guid(def["guid"]), p.String(def["nombre"]));
-            Trace?.Invoke($"Personaje: {Party.LocalName}");
+            case "Join":
+                Party.OnJoin(p.Long(def["objectId"]), p.Guid(def["guid"]), p.String(def["nombre"]));
+                Trace?.Invoke($"Personaje: {Party.LocalName}");
+                break;
+            case "GetCharacterEquipment":
+                // al inspeccionar a alguien (o a uno mismo) el servidor manda su equipo completo
+                Party.OnInspected(p.Guid(def["guid"]), p.LongList(def["equipo"]), _clock());
+                break;
         }
     }
 
