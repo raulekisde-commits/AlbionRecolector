@@ -19,12 +19,13 @@ public sealed class AlbionDispatcher
     private readonly HashSet<string> _itemEvents;
     private readonly Func<DateTime> _clock;
 
-    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null)
+    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null, SiphonedTracker? siphoned = null)
     {
         _map = map;
         Items = items;
         Vaults = vaults;
         Party = party;
+        Siphoned = siphoned ?? new SiphonedTracker(map.Constants.GetValueOrDefault("pestanaEnergiaSifonada", -1));
         _clock = clock ?? (() => DateTime.UtcNow);
         _itemEvents = new HashSet<string>(ItemEvents.Where(n => SafeEvent(n) != null), StringComparer.Ordinal);
     }
@@ -35,6 +36,7 @@ public sealed class AlbionDispatcher
     public ItemTracker Items { get; }
     public VaultTracker Vaults { get; }
     public PartyTracker Party { get; }
+    public SiphonedTracker Siphoned { get; }
 
     public event Action<string>? Trace;
 
@@ -50,6 +52,13 @@ public sealed class AlbionDispatcher
                         if (Code(message, _map.EventCodeParam) is short ev && _map.EventByCode(ev) is MessageDef def)
                         {
                             HandleEvent(def, message.Parameters);
+                        }
+                        break;
+                    case PhotonMessageKind.Request:
+                        // solo se escucha qué pestaña del log de la guild abrió el jugador (nunca se toca el paquete)
+                        if (Code(message, _map.OperationCodeParam) is short req && _map.OperationByCode(req) is { Name: "GetGuildAccountLogs" } reqDef)
+                        {
+                            Siphoned.OnRequest(message.Parameters.Int(reqDef["pestana"]));
                         }
                         break;
                     case PhotonMessageKind.Response:
@@ -87,6 +96,12 @@ public sealed class AlbionDispatcher
             case "GetCharacterEquipment":
                 // al inspeccionar a alguien (o a uno mismo) el servidor manda su equipo completo
                 Party.OnInspected(p.Guid(def["guid"]), p.LongList(def["equipo"]), _clock());
+                break;
+            case "GetGuildAccountLogs":
+                var users = p.StringList(def["usuarios"]);
+                var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]));
+                if (added is int n) Trace?.Invoke($"Log de la guild (energía sifonada): {users.Count} filas, {n} nuevas.");
+                else Trace?.Invoke($"Log de la guild: se ignora (pestaña {Siphoned.CurrentTab?.ToString() ?? "desconocida"}, no es la de energía sifonada).");
                 break;
         }
     }

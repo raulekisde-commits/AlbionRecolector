@@ -24,6 +24,7 @@ public sealed class SmoggExporter
         List<SmoggFolder.VaultDto>? vaults = null;
         List<SmoggFolder.EstimateDto>? estimates = null;
         SmoggFolder.PartyDto? party = null;
+        string? siphoned = null;
 
         lock (_d.Sync)
         {
@@ -48,6 +49,12 @@ public sealed class SmoggExporter
                 if (players.Count > 0) party = SmoggFolder.ToDto(players, _d.Party.LastChangeUtc);
                 _d.Party.Changed = false;
             }
+
+            if (_d.Siphoned.Changed)
+            {
+                siphoned = SmoggFolder.ToText(_d.Siphoned.Snapshot());
+                _d.Siphoned.Changed = false;
+            }
         }
 
         var written = new List<string>();
@@ -56,6 +63,7 @@ public sealed class SmoggExporter
             if (vaults != null) { _folder.Write(SmoggFolder.VaultsFile, vaults); written.Add(SmoggFolder.VaultsFile); }
             if (estimates != null) { _folder.Write(SmoggFolder.EstimatesFile, estimates); written.Add(SmoggFolder.EstimatesFile); }
             if (party != null) { _folder.Write(SmoggFolder.PartyFile, party); written.Add(SmoggFolder.PartyFile); }
+            if (siphoned != null) { _folder.WriteText(SmoggFolder.SiphonedFile, siphoned); written.Add(SmoggFolder.SiphonedFile); }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -66,6 +74,7 @@ public sealed class SmoggExporter
                 if (vaults != null && !written.Contains(SmoggFolder.VaultsFile)) _d.Vaults.Changed = true;
                 if (estimates != null && !written.Contains(SmoggFolder.EstimatesFile)) _d.Items.EstimatesChanged = true;
                 if (party != null && !written.Contains(SmoggFolder.PartyFile)) _d.Party.Changed = true;
+                if (siphoned != null && !written.Contains(SmoggFolder.SiphonedFile)) _d.Siphoned.Changed = true;
             }
         }
         return written;

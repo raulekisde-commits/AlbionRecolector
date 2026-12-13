@@ -9,6 +9,9 @@ internal static class PhotonWriter
     public static byte[] Event(byte photonCode, Dictionary<byte, object?> parameters) =>
         Message(4, w => { w.Add(photonCode); WriteTable(w, parameters); });
 
+    public static byte[] Request(byte photonCode, Dictionary<byte, object?> parameters) =>
+        Message(2, w => { w.Add(photonCode); WriteTable(w, parameters); });
+
     public static byte[] Response(byte photonCode, Dictionary<byte, object?> parameters) =>
         Message(3, w => { w.Add(photonCode); w.AddRange(new byte[] { 0, 0 }); w.Add(8); WriteTable(w, parameters); });
 
