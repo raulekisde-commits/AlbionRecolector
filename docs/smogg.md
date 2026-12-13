@@ -43,25 +43,36 @@ no las dos a la vez, porque escriben los mismos archivos.
 
 ## Enviar directo a la web por internet (opcional)
 
-Además de guardar en la carpeta, el programa puede mandar los mismos datos a la web Smogg (Supabase), sin copiar archivos.
+Además de guardar en la carpeta, el programa puede mandar datos a la web Smogg (Supabase), sin copiar archivos. Hay **dos niveles**:
 
-1. La web (staff): **Cargar logs → Recolector en la nube → Crear clave** para cada persona. Sale un enlace `SMGR1.…` una sola vez.
-2. En la PC de esa persona, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
-   `--sin-nube` = esa vez no manda nada; `--nube-quitar` = borra el enlace.
+| Nivel | Qué | Quién lo manda |
+|---|---|---|
+| **Público** | Estimados de ítems y party (con el equipo visto) | Cualquiera que ejecute el programa con el enlace público |
+| **Restringido** | Pestañas del banco / cofre de la guild | Solo quien tenga una clave personal creada por staff en la web |
+
+Cómo se usa:
+1. En la web (Cargar logs → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
+   Staff además crea **claves personales** (una por persona, revocables); su enlace manda también las pestañas.
+2. En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
+   `--sin-publico` = no manda party ni estimados; `--sin-nube` = esa vez nada a internet; `--nube-quitar` = borra el enlace.
 3. En la web: **Traer estimados ahora** (o automático cada 15 min), **Traer pestañas del banco…** y, en CTA, **Party del recolector (nube)**.
+
+**Lo público no lleva tu cuenta.** Cada instalación genera un id y un secreto al azar (`%APPDATA%\AlbionRecolector\instalacion.json`). La web guarda solo
+el hash del secreto: nadie puede escribir bajo el id de otra instalación, así que no se puede pisar la party ni los reportes de otra persona.
+Lo que se manda de la party son los nombres y el equipo que ve el juego; lo leen solo las cuentas de la guild.
 
 Cómo se cuidan las limitaciones:
 
 | Limitación | Qué se hace |
 |---|---|
-| Que nadie más mande datos | Clave personal (48 hex) dentro del enlace; en la base solo está su hash; la staff la revoca desde la web. La función solo escribe en `recolector_data`. |
-| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda lo que cambió desde lo último que la web aceptó; la primera vez, lotes de 1500 ítems (~100 KB). Tope de 600 KB por envío en la base. |
-| Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s; la base corta en 30 por minuto por clave. |
+| Que no llenen la base de basura (el envío público no tiene login) | Validación estricta de nombres, calidades, fechas y valores; 300 KB por envío; 30 envíos/min por instalación; altas nuevas: 5 por hora por IP (dato de mejor esfuerzo), 30 por minuto en total y 3000 instalaciones máximo (se borran las inactivas hace 14 días); 60 000 filas de estimados. |
+| Que alguien falsee un precio | Por ítem y calidad se guardan los 5 reportes más nuevos de instalaciones distintas y la web usa la **mediana**. Una instalación no puede mover el valor. |
+| Pestañas del banco | Solo con clave personal (hash en la base, revocable). La función rechaza party/estimados con esa clave y los públicos no pueden escribir pestañas. |
+| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda lo que cambió desde lo último que la web aceptó; la primera vez, lotes de 1500 ítems (~100 KB). |
+| Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
 | Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min). Lo pendiente se recalcula, no se pierde nada. |
-| Clave inválida o revocada | Se avisa una vez y no se sigue mandando hasta tener un enlace nuevo. |
-| Pestañas y estimados viejos | La base junta por fecha: nunca pisa un dato nuevo con uno viejo. |
+| Clave personal revocada | Se avisa una vez y dejan de mandarse las pestañas; la party y los estimados siguen. |
 
-Solo se manda lo mismo que ya iba a los archivos (party con equipo, estimados, pestañas del banco); nunca se modifica ni se reenvía nada del tráfico del juego.
-Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo que ya tiene más nuevo).
+Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo ya conocido).
 
-Lado web: `recolector_v2/migracion_recolector_v20.sql` y `recolector-nube.js` en smogg-web-stock.
+Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pestañas) y `migracion_recolector_v21.sql` (público) y `recolector-nube.js`.
