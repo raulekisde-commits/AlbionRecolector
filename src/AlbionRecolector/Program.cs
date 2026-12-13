@@ -27,6 +27,9 @@ public static class Program
           AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube),
                                               por ejemplo el de clave personal para mandar también las pestañas del banco.
                                               Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
+          AlbionRecolector --login            abre la web, entrás con Discord, tocás «Vincular recolector» y listo: guarda tu clave
+                                              solo (con la clave personal si tu cuenta es de staff; si no, el enlace público).
+                                              No hace falta copiar nada a mano. Usá --web URL si la web está en otra dirección.
           AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
           AlbionRecolector --probar-nube      manda una prueba a la web y dice si funciona (o por qué no)
           AlbionRecolector --sin-nube         esta vez no manda nada a internet
@@ -45,6 +48,21 @@ public static class Program
         {
             var devices = PcapCapture.Devices();
             for (int i = 0; i < devices.Count; i++) Console.WriteLine($"{i}: {PcapCapture.Describe(devices[i])}");
+            return 0;
+        }
+
+        if (opts.Login)
+        {
+            if (!LoginFlow.IsValidWebUrl(opts.WebUrl ?? LoginFlow.DefaultWebUrl, out var web)) { Log("La dirección de la web tiene que ser https://…"); return 1; }
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
+            var linked = await LoginFlow.RunAsync(web, Log, LoginFlow.OpenBrowser, TimeSpan.FromMinutes(5), cancel.Token);
+            if (linked == null) return 1;
+            linked.Save(CloudConfig.DefaultPath);
+            Log(linked.HasKey
+                ? "Vinculado con tu cuenta: además de party y estimados, se mandan las pestañas del banco. Guardado en " + CloudConfig.DefaultPath
+                : "Vinculado: tu cuenta no está autorizada para las pestañas, así que se manda party y estimados. Guardado en " + CloudConfig.DefaultPath);
+            Log("Ya podés abrir AlbionRecolector normalmente.");
             return 0;
         }
 
@@ -194,6 +212,8 @@ public static class Program
         public bool NoPublic { get; private set; }
         public bool ProbeCloud { get; private set; }
         public bool CloudRemove { get; private set; }
+        public bool Login { get; private set; }
+        public string? WebUrl { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -214,6 +234,8 @@ public static class Program
                     case "--sin-nube": o.NoCloud = true; break;
                     case "--sin-publico": o.NoPublic = true; break;
                     case "--probar-nube": o.ProbeCloud = true; break;
+                    case "--login": o.Login = true; break;
+                    case "--web": o.WebUrl = Next(); break;
                     case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
                 }
