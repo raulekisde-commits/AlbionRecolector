@@ -93,3 +93,7 @@ Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pesta�
 - El log de 7 días llega por otra operación (`GetGuildAccountLogsLargeAmount`, 160 en el mapa, con los mismos parámetros que la de 24 hs; es una suposición hasta verla en el juego: con `--detalle` el programa muestra qué recibe y por qué lo ignora).
 - Pendiente de comprobar en el juego: el código de la operación (159, sale de sumar el corrimiento de +4 que ya tienen las demás operaciones
   del mapa respecto del enum de SA) y que la pestaña de energía siga siendo la 2.
+
+## Vincular con el login de Discord (`--login`)
+
+`AlbionRecolector.exe --login` abre la web Smogg con `?vincular=PUERTO&state=CÓDIGO`. La persona entra con Discord y toca «Vincular recolector». La web llama a `recolector_link_login` (migración v23 de smogg-web-stock): si la cuenta es staff crea una clave personal y la entrega; si es miembro sin permiso entrega el enlace público. La entrega es un POST a `http://127.0.0.1:PUERTO/cb` (el programa escucha solo en esa PC, con el código de un solo uso) y se guarda en `%APPDATA%\AlbionRecolector\nube.json`, igual que `--nube`. `--nube ENLACE` con clave manual sigue funcionando. `--web URL` cambia la dirección de la web.
