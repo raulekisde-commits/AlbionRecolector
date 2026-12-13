@@ -1,0 +1,9 @@
+upstream/
+bin/
+obj/
+*.pcap
+*.pcapng
+!tests/captures/*.pcap
+.vs/
+.vscode/
+*.log
