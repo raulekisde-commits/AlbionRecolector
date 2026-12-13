@@ -10,14 +10,21 @@ protocol-map.json         Todo lo que cambia con los parches: códigos, parámet
 .claude/skills/           Skill para actualizar después de un parche
 docs/                     Notas del protocolo y bitácora de parches
 scripts/clone-upstream.*  Clona los repos de referencia en upstream/ (no se versiona)
-src/                      Código de la app (lenguaje a decidir)
-tests/captures/           Paquetes grabados para probar el parser
+src/AlbionRecolector/     Código de la app (C# / .NET 8, captura con Npcap vía SharpPcap)
+tests/                    Pruebas (dotnet test) y paquetes grabados en tests/captures/
 ```
 
-## Primeros pasos
-1. `scripts/clone-upstream.ps1` (Windows) o `scripts/clone-upstream.sh`
-2. Elegir los datos a leer y cargarlos en `protocol-map.json`
-3. Elegir el lenguaje y empezar en `src/`
+## Qué lee hoy
+Party (con el equipo de cada uno), estimados de los ítems y pestañas del banco / cofre de la guild.
+Los guarda en `%USERPROFILE%\Smogg-SA` con el mismo formato que la copia Smogg SA, así la web Smogg
+los toma sin cambios. Detalle en [`docs/smogg.md`](docs/smogg.md).
+
+## Compilar y probar
+```
+dotnet test
+dotnet run --project src/AlbionRecolector -- --ayuda
+```
+El `.exe` para Windows lo arma GitHub Actions (workflow `build`).
 
 ## Reglas
 Solo lectura pasiva de tráfico: nunca modificar ni inyectar paquetes. Ver `CLAUDE.md`.

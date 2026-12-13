@@ -1,0 +1,128 @@
+using System.Text.Json;
+
+namespace AlbionRecolector.Protocol;
+
+/// <summary>Un evento u operación de Albion: su código y las claves de sus parámetros (de protocol-map.json).</summary>
+public sealed class MessageDef
+{
+    public MessageDef(string name, short code, IReadOnlyDictionary<string, byte> parameters)
+    {
+        Name = name;
+        Code = code;
+        Parameters = parameters;
+    }
+
+    public string Name { get; }
+    public short Code { get; }
+    public IReadOnlyDictionary<string, byte> Parameters { get; }
+
+    /// <summary>Clave del parámetro con ese nombre. Si falta en protocol-map.json es un error de configuración.</summary>
+    public byte this[string param] => Parameters.TryGetValue(param, out var key)
+        ? key
+        : throw new KeyNotFoundException($"protocol-map.json: falta el parámetro \"{param}\" en {Name}");
+}
+
+/// <summary>
+/// Todo lo que cambia con un parche de Albion vive en protocol-map.json (regla 3 de CLAUDE.md).
+/// El código pide los eventos por nombre; nunca usa números sueltos.
+/// </summary>
+public sealed class ProtocolMap
+{
+    private readonly Dictionary<string, MessageDef> _events;
+    private readonly Dictionary<string, MessageDef> _operations;
+    private readonly Dictionary<short, MessageDef> _eventsByCode;
+    private readonly Dictionary<short, MessageDef> _operationsByCode;
+
+    private ProtocolMap(
+        Dictionary<string, MessageDef> events,
+        Dictionary<string, MessageDef> operations,
+        IReadOnlyList<int> udpPorts,
+        byte eventCodeParam,
+        byte operationCodeParam,
+        string? syncedWithSa)
+    {
+        _events = events;
+        _operations = operations;
+        _eventsByCode = events.Values.GroupBy(e => e.Code).ToDictionary(g => g.Key, g => g.First());
+        _operationsByCode = operations.Values.GroupBy(e => e.Code).ToDictionary(g => g.Key, g => g.First());
+        UdpPorts = udpPorts;
+        EventCodeParam = eventCodeParam;
+        OperationCodeParam = operationCodeParam;
+        SyncedWithSa = syncedWithSa;
+    }
+
+    public IReadOnlyList<int> UdpPorts { get; }
+    public byte EventCodeParam { get; }
+    public byte OperationCodeParam { get; }
+    public string? SyncedWithSa { get; }
+
+    public MessageDef Event(string name) => _events.TryGetValue(name, out var d)
+        ? d
+        : throw new KeyNotFoundException($"protocol-map.json: falta el evento \"{name}\"");
+
+    public MessageDef Operation(string name) => _operations.TryGetValue(name, out var d)
+        ? d
+        : throw new KeyNotFoundException($"protocol-map.json: falta la operación \"{name}\"");
+
+    public MessageDef? EventByCode(short code) => _eventsByCode.GetValueOrDefault(code);
+
+    public MessageDef? OperationByCode(short code) => _operationsByCode.GetValueOrDefault(code);
+
+    public static ProtocolMap Load(string path) => Parse(File.ReadAllText(path));
+
+    public static ProtocolMap Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        var root = doc.RootElement;
+
+        var ports = root.TryGetProperty("puertos_udp", out var p)
+            ? p.EnumerateArray().Select(x => x.GetInt32()).ToList()
+            : new List<int>();
+        if (ports.Count == 0) throw new InvalidDataException("protocol-map.json: falta \"puertos_udp\"");
+
+        string? sa = null;
+        if (root.TryGetProperty("synced_with", out var sw) && sw.TryGetProperty("StatisticsAnalysisTool", out var saEl) && saEl.ValueKind == JsonValueKind.String)
+        {
+            sa = saEl.GetString();
+        }
+
+        return new ProtocolMap(
+            ReadDefs(root, "eventos"),
+            ReadDefs(root, "operaciones"),
+            ports,
+            (byte)root.GetProperty("parametro_codigo_evento").GetInt32(),
+            (byte)root.GetProperty("parametro_codigo_operacion").GetInt32(),
+            sa);
+    }
+
+    private static Dictionary<string, MessageDef> ReadDefs(JsonElement root, string section)
+    {
+        var result = new Dictionary<string, MessageDef>(StringComparer.Ordinal);
+        if (!root.TryGetProperty(section, out var el)) return result;
+        foreach (var prop in el.EnumerateObject())
+        {
+            var code = (short)prop.Value.GetProperty("codigo").GetInt32();
+            var pars = new Dictionary<string, byte>(StringComparer.Ordinal);
+            if (prop.Value.TryGetProperty("params", out var ps))
+            {
+                foreach (var pp in ps.EnumerateObject()) pars[pp.Name] = (byte)pp.Value.GetInt32();
+            }
+            result[prop.Name] = new MessageDef(prop.Name, code, pars);
+        }
+        return result;
+    }
+
+    /// <summary>Busca protocol-map.json al lado del programa y, si no está, subiendo carpetas (para correr desde el repo).</summary>
+    public static string? Find()
+    {
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
+            {
+                var candidate = Path.Combine(dir.FullName, "protocol-map.json");
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+        return null;
+    }
+}

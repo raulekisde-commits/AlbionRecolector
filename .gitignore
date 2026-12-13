@@ -7,3 +7,5 @@ obj/
 .vs/
 .vscode/
 *.log
+publish/
+TestResults/
