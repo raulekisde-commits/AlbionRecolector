@@ -19,6 +19,9 @@ public static class Params
     public static string? String(this IReadOnlyDictionary<byte, object?> p, byte key) =>
         p.TryGetValue(key, out var v) && v is string s ? s : null;
 
+    public static bool Bool(this IReadOnlyDictionary<byte, object?> p, byte key) =>
+        p.TryGetValue(key, out var v) && (v is true || (v is not bool and not null && ToLong(v) is long l && l != 0));
+
     public static Guid? Guid(this IReadOnlyDictionary<byte, object?> p, byte key) =>
         p.TryGetValue(key, out var v) ? ToGuid(v) : null;
 

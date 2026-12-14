@@ -97,3 +97,19 @@ Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pesta�
 ## Vincular con el login de Discord (`--login`)
 
 `AlbionRecolector.exe --login` abre la web Smogg con `?vincular=PUERTO&state=CÓDIGO`. La persona entra con Discord y toca «Vincular recolector». La web llama a `recolector_link_login` (migración v23 de smogg-web-stock): si la cuenta es staff crea una clave personal y la entrega; si es miembro sin permiso entrega el enlace público. La entrega es un POST a `http://127.0.0.1:PUERTO/cb` (el programa escucha solo en esa PC, con el código de un solo uso) y se guarda en `%APPDATA%\AlbionRecolector\nube.json`, igual que `--nube`. `--nube ENLACE` con clave manual sigue funcionando. `--web URL` cambia la dirección de la web.
+
+## Loot y party del CTA
+
+Con la nube activa (el enlace público de fábrica alcanza, no hace falta clave personal) el recolector también manda a la web
+el loot del CTA que esté en curso (loot logger) y la party del CTA. Usa la misma identidad de instalación (`instalacion.json`)
+y las funciones públicas de las migraciones v22 y v24 de smogg-web-stock.
+
+- **Cuándo manda**: pregunta cada minuto si hay un CTA (`recolector_pub_cta_active`: inscripciones, en curso, o terminado hace
+  menos de 2 h). El loot solo con el CTA en curso o terminado: cada 12 minutos y una última vez al terminar
+  (`recolector_pub_cta_loot_push`, lotes de 500, idempotentes). La party cuando cambia (`recolector_pub_cta_party`), también
+  durante las inscripciones. `--sin-nube` o `--sin-publico` lo apagan.
+- **Cómo se lee**: evento `OtherGrabbedLoot` (278): de quién (1), quién lo agarró (2), plata (3, se ignora), ítem (4) y
+  cantidad (5). La guild (8) y la alianza (51) salen de `NewCharacter` cuando se ve al jugador cerca; si todavía no se lo vio
+  quedan vacías. El nombre en inglés sale de `items.txt`; la región es fija (`servidor.region` en `protocol-map.json`).
+- **Límites**: el loot vive en memoria (si se cierra el programa en medio del CTA se pierde lo que no se mandó). El número de
+  línea sale de la hora, así que una corrida nueva no pisa lo ya enviado.

@@ -40,7 +40,8 @@ public sealed class ProtocolMap
         byte eventCodeParam,
         byte operationCodeParam,
         string? syncedWithSa,
-        IReadOnlyDictionary<string, int> constants)
+        IReadOnlyDictionary<string, int> constants,
+        string serverRegion)
     {
         _events = events;
         _operations = operations;
@@ -51,7 +52,11 @@ public sealed class ProtocolMap
         OperationCodeParam = operationCodeParam;
         SyncedWithSa = syncedWithSa;
         Constants = constants;
+        ServerRegion = serverRegion;
     }
+
+    /// <summary>Servidor de Albion (West, East, Europe). Va en cada línea de loot.</summary>
+    public string ServerRegion { get; }
 
     /// <summary>Valores sueltos que también cambian con los parches (sección "constantes").</summary>
     public IReadOnlyDictionary<string, int> Constants { get; }
@@ -104,7 +109,8 @@ public sealed class ProtocolMap
             sa,
             root.TryGetProperty("constantes", out var cs)
                 ? cs.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetInt32())
-                : new Dictionary<string, int>());
+                : new Dictionary<string, int>(),
+            root.TryGetProperty("servidor", out var sv) && sv.TryGetProperty("region", out var rg) && rg.GetString() is { Length: > 0 } region ? region : "West");
     }
 
     private static Dictionary<string, MessageDef> ReadDefs(JsonElement root, string section)

@@ -81,7 +81,8 @@ public static class Program
         var items = new ItemTracker(game);
         var vaults = new VaultTracker(game, items);
         var party = new PartyTracker(game);
-        var dispatcher = new AlbionDispatcher(map, items, vaults, party);
+        var loot = new LootTracker(game, map.ServerRegion);
+        var dispatcher = new AlbionDispatcher(map, items, vaults, party, loot: loot);
         if (opts.Verbose) dispatcher.Trace += Log;
 
         vaults.TabCaptured += (vault, tab) =>
@@ -116,6 +117,7 @@ public static class Program
             cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath) ?? CloudConfig.FromLink(CloudConfig.DefaultPublicLink, out _);
         }
         CloudExporter? cloud = null;
+        CtaSync? cta = null;
         if (cloudCfg == null && !opts.NoCloud)
         {
             Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Cargar logs → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
@@ -133,10 +135,12 @@ public static class Program
                 return r == PushResult.Ok ? 0 : 1;
             }
             cloud = new CloudExporter(dispatcher, sender, Log) { SendPublic = !opts.NoPublic };
+            if (!opts.NoPublic && opts.PcapFile == null) cta = new CtaSync(dispatcher, new CtaApi(cloudCfg, install, sender), Log);
             var host = new Uri(cloudCfg.Url).Host;
             var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
             var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
             Log($"Web Smogg ({host}), solo lo que cambia: {pub}; {vaultsMsg}.");
+            if (cta != null) Log("Con un CTA activo en la web también se manda el loot y la party del CTA.");
         }
 
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
@@ -154,6 +158,7 @@ public static class Program
             capture.ReadFile(opts.PcapFile);
             ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
             if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
+            Log($"Loot leído: {loot.Count} líneas.");
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
@@ -178,6 +183,7 @@ public static class Program
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
                 if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
+                if (cta != null) await cta.TickAsync(stop.Token);
 
                 int total = capture.TotalAlbionPackets;
                 if (total > 0 && !reportedFirst)
