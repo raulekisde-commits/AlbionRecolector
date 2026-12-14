@@ -7,6 +7,9 @@ public interface IGameData
 {
     string? ItemName(int index);
     string? LocationName(string clusterIndex);
+
+    /// <summary>Nombre en inglés del ítem (items.txt); null si no se conoce.</summary>
+    string? ItemEnglishName(int index) => null;
 }
 
 /// <summary>
@@ -21,11 +24,13 @@ public sealed partial class GameData : IGameData
 
     private readonly Dictionary<int, string> _items;
     private readonly Dictionary<string, string> _world;
+    private readonly Dictionary<int, string> _names;
 
-    public GameData(Dictionary<int, string> items, Dictionary<string, string> world)
+    public GameData(Dictionary<int, string> items, Dictionary<string, string> world, Dictionary<int, string>? names = null)
     {
         _items = items;
         _world = world;
+        _names = names ?? new Dictionary<int, string>();
     }
 
     public int ItemCount => _items.Count;
@@ -34,9 +39,15 @@ public sealed partial class GameData : IGameData
 
     public string? LocationName(string clusterIndex) => _world.GetValueOrDefault(clusterIndex);
 
+    public string? ItemEnglishName(int index) => _names.GetValueOrDefault(index);
+
     // "   1: UNIQUE_HIDEOUT      : Hideout Construction Kit"
     [GeneratedRegex(@"^\s*(\d+):\s*(\S+)")]
     private static partial Regex ItemLine();
+
+    // "   1: UNIQUE_HIDEOUT      : Hideout Construction Kit" → el texto después del segundo ":"
+    [GeneratedRegex(@"^\s*(\d+):\s*\S+\s*:\s*(.+?)\s*$")]
+    private static partial Regex ItemNameLine();
 
     // "3007: Bank of Martlock"
     [GeneratedRegex(@"^\s*([^:\s]+):\s*(.*?)\s*$")]
@@ -48,6 +59,17 @@ public sealed partial class GameData : IGameData
         foreach (var line in text.Split('\n'))
         {
             var m = ItemLine().Match(line);
+            if (m.Success) d[int.Parse(m.Groups[1].Value)] = m.Groups[2].Value;
+        }
+        return d;
+    }
+
+    public static Dictionary<int, string> ParseItemNames(string text)
+    {
+        var d = new Dictionary<int, string>();
+        foreach (var line in text.Split('\n'))
+        {
+            var m = ItemNameLine().Match(line);
             if (m.Success) d[int.Parse(m.Groups[1].Value)] = m.Groups[2].Value;
         }
         return d;
@@ -70,7 +92,7 @@ public sealed partial class GameData : IGameData
         Directory.CreateDirectory(cache);
         var itemsText = await GetCachedAsync(ItemsUrl, Path.Combine(cache, "items.txt"), log, ct);
         var worldText = await GetCachedAsync(WorldUrl, Path.Combine(cache, "world.txt"), log, ct);
-        var data = new GameData(ParseItems(itemsText ?? string.Empty), ParseWorld(worldText ?? string.Empty));
+        var data = new GameData(ParseItems(itemsText ?? string.Empty), ParseWorld(worldText ?? string.Empty), ParseItemNames(itemsText ?? string.Empty));
         if (data.ItemCount < 1000)
         {
             log("Ojo: no se pudo cargar la lista de ítems (items.txt). Los estimados y el equipo de la party necesitan internet la primera vez.");
