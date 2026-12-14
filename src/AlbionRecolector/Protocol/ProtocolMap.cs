@@ -39,7 +39,8 @@ public sealed class ProtocolMap
         IReadOnlyList<int> udpPorts,
         byte eventCodeParam,
         byte operationCodeParam,
-        string? syncedWithSa)
+        string? syncedWithSa,
+        string serverRegion)
     {
         _events = events;
         _operations = operations;
@@ -49,12 +50,16 @@ public sealed class ProtocolMap
         EventCodeParam = eventCodeParam;
         OperationCodeParam = operationCodeParam;
         SyncedWithSa = syncedWithSa;
+        ServerRegion = serverRegion;
     }
 
     public IReadOnlyList<int> UdpPorts { get; }
     public byte EventCodeParam { get; }
     public byte OperationCodeParam { get; }
     public string? SyncedWithSa { get; }
+
+    /// <summary>Servidor de Albion (West, East, Europe). Va en cada línea de loot.</summary>
+    public string ServerRegion { get; }
 
     public MessageDef Event(string name) => _events.TryGetValue(name, out var d)
         ? d
@@ -92,7 +97,8 @@ public sealed class ProtocolMap
             ports,
             (byte)root.GetProperty("parametro_codigo_evento").GetInt32(),
             (byte)root.GetProperty("parametro_codigo_operacion").GetInt32(),
-            sa);
+            sa,
+            root.TryGetProperty("servidor", out var sv) && sv.TryGetProperty("region", out var rg) && rg.GetString() is { Length: > 0 } region ? region : "West");
     }
 
     private static Dictionary<string, MessageDef> ReadDefs(JsonElement root, string section)

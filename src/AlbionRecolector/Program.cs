@@ -19,6 +19,9 @@ public static class Program
           AlbionRecolector --pcap archivo     lee una captura grabada (para probar sin jugar)
           AlbionRecolector --carpeta DIR      guarda en DIR (por defecto %USERPROFILE%\Smogg-SA)
           AlbionRecolector --detalle          muestra más mensajes
+          AlbionRecolector --supabase-url URL --supabase-clave CLAVE
+                                              datos de la web Smogg para mandar el loot y la party del CTA
+                                              (clave pública; se guardan y no hace falta repetirlos)
 
         Necesita Npcap (https://npcap.com) instalado. Ctrl+C para salir.
         """;
@@ -45,7 +48,8 @@ public static class Program
         var items = new ItemTracker(game);
         var vaults = new VaultTracker(game, items);
         var party = new PartyTracker(game);
-        var dispatcher = new AlbionDispatcher(map, items, vaults, party);
+        var loot = new LootTracker(game, map.ServerRegion);
+        var dispatcher = new AlbionDispatcher(map, items, vaults, party, loot: loot);
         if (opts.Verbose) dispatcher.Trace += Log;
 
         vaults.TabCaptured += (vault, tab) =>
@@ -58,6 +62,23 @@ public static class Program
         var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.DefaultFolder);
         folder.LoadInto(items, vaults, Log);
         var exporter = new SmoggExporter(dispatcher, folder, Log);
+
+        CtaSync? cta = null;
+        if (opts.PcapFile == null)
+        {
+            var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AlbionRecolector");
+            var cfg = CloudConfig.Load(Path.Combine(appData, "smogg.json"), opts.SupabaseUrl, opts.SupabaseKey);
+            if (cfg.IsComplete)
+            {
+                var id = InstallIdentity.LoadOrCreate(Path.Combine(appData, "install.json"));
+                cta = new CtaSync(dispatcher, new SupabaseSmoggApi(cfg, id), Log);
+                Log("Loot y party del CTA: se mandan a la web Smogg.");
+            }
+            else
+            {
+                Log("Loot y party del CTA: sin enviar (falta --supabase-url y --supabase-clave).");
+            }
+        }
 
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
         var parserLock = new object();
@@ -72,6 +93,7 @@ public static class Program
         {
             capture.ReadFile(opts.PcapFile);
             ReportWritten(exporter.Flush(), party, Log);
+            Log($"Loot leído: {loot.Count} líneas.");
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
@@ -91,6 +113,7 @@ public static class Program
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 ReportWritten(exporter.Flush(), party, Log);
+                if (cta != null) await cta.TickAsync(stop.Token);
             }
         }
         catch (TaskCanceledException) { }
@@ -117,6 +140,8 @@ public static class Program
         public string? PcapFile { get; private set; }
         public string? Folder { get; private set; }
         public string? ProtocolMap { get; private set; }
+        public string? SupabaseUrl { get; private set; }
+        public string? SupabaseKey { get; private set; }
 
         public static Options Parse(string[] args)
         {
@@ -132,6 +157,8 @@ public static class Program
                     case "--pcap": o.PcapFile = Next(); break;
                     case "--carpeta": o.Folder = Next(); break;
                     case "--protocol-map": o.ProtocolMap = Next(); break;
+                    case "--supabase-url": o.SupabaseUrl = Next(); break;
+                    case "--supabase-clave": o.SupabaseKey = Next(); break;
                     case "--detalle": o.Verbose = true; break;
                     default: o.ShowHelp = true; break;
                 }

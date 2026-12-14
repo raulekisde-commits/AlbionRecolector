@@ -19,12 +19,13 @@ public sealed class AlbionDispatcher
     private readonly HashSet<string> _itemEvents;
     private readonly Func<DateTime> _clock;
 
-    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null)
+    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null, LootTracker? loot = null)
     {
         _map = map;
         Items = items;
         Vaults = vaults;
         Party = party;
+        Loot = loot;
         _clock = clock ?? (() => DateTime.UtcNow);
         _itemEvents = new HashSet<string>(ItemEvents.Where(n => SafeEvent(n) != null), StringComparer.Ordinal);
     }
@@ -35,6 +36,7 @@ public sealed class AlbionDispatcher
     public ItemTracker Items { get; }
     public VaultTracker Vaults { get; }
     public PartyTracker Party { get; }
+    public LootTracker? Loot { get; }
 
     public event Action<string>? Trace;
 
@@ -146,6 +148,10 @@ public sealed class AlbionDispatcher
 
             case "NewCharacter":
                 Party.OnNewCharacter(p.Long(def["objectId"]), p.String(def["nombre"]), p.LongList(def["equipo"]), now);
+                Loot?.OnNewCharacter(p.String(def["nombre"]), p.String(def["guild"]), p.String(def["alianza"]));
+                break;
+            case "OtherGrabbedLoot":
+                Loot?.OnLoot(p.String(def["deQuien"]), p.String(def["quien"]), p.Bool(def["esPlata"]), p.Int(def["item"]) ?? 0, p.Int(def["cantidad"]) ?? 0, now);
                 break;
             case "CharacterEquipmentChanged":
                 Party.OnEquipmentChanged(p.Long(def["objectId"]), p.LongList(def["equipo"]), now);

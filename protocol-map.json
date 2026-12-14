@@ -10,7 +10,7 @@
   "parametro_codigo_operacion": 253,
 
   "eventos": {
-    "NewCharacter":              { "codigo": 29,  "params": { "objectId": 0, "nombre": 1, "guid": 7, "equipo": 40 } },
+    "NewCharacter":              { "codigo": 29,  "params": { "objectId": 0, "nombre": 1, "guid": 7, "guild": 8, "equipo": 40, "alianza": 51 } },
     "NewEquipmentItem":          { "codigo": 30,  "params": { "objectId": 0, "item": 1, "cantidad": 2, "estimado": 4, "calidad": 6, "calidadSiParam6EsTexto": 7 } },
     "NewSiegeBannerItem":        { "codigo": 31,  "params": { "objectId": 0, "item": 1, "cantidad": 2, "estimado": 4 } },
     "NewSimpleItem":             { "codigo": 32,  "params": { "objectId": 0, "item": 1, "cantidad": 2, "estimado": 4 } },
@@ -20,6 +20,7 @@
     "NewLaborerItem":            { "codigo": 36,  "params": { "objectId": 0, "item": 1, "cantidad": 2, "estimado": 4 } },
     "CharacterEquipmentChanged": { "codigo": 90,  "params": { "objectId": 0, "equipo": 2 } },
     "AttachItemContainer":       { "codigo": 99,  "params": { "objectId": 0, "containerGuid": 1, "pestanaGuid": 2, "casilleros": 3 } },
+    "OtherGrabbedLoot":          { "codigo": 278, "params": { "objectId": 0, "deQuien": 1, "quien": 2, "esPlata": 3, "item": 4, "cantidad": 5 } },
     "PartyJoined":               { "codigo": 230, "params": { "guids": 8, "nombres": 9 } },
     "PartyDisbanded":            { "codigo": 231, "params": {} },
     "PartyPlayerJoined":         { "codigo": 232, "params": { "guid": 1, "nombre": 2 } },
@@ -33,7 +34,14 @@
     "GetCharacterEquipment": { "codigo": 143, "params": { "guid": 0, "equipo": 1 } }
   },
 
+  "servidor": { "region": "West" },
+
   "datos": {
+    "loot": {
+      "descripcion": "Quién agarró qué y de quién (loot logger). Se manda a la web en cada CTA activo (recolector_pub_cta_loot_push, v24). La plata (esPlata) se ignora.",
+      "usa": ["OtherGrabbedLoot", "NewCharacter"],
+      "fuente_sa": "Network/Events/GrabbedLootEvent.cs, Network/Handler/OtherGrabbedLootEventHandler.cs, Network/Events/NewCharacterEvent.cs (guild 8, alianza 51)"
+    },
     "party": {
       "descripcion": "Miembros de la party y el equipo que se les vio. Sale en Party.json.",
       "usa": ["Join", "GetCharacterEquipment", "PartyJoined", "PartyPlayerJoined", "PartyPlayerLeft", "PartyDisbanded", "NewCharacter", "CharacterEquipmentChanged"],

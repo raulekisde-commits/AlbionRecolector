@@ -40,3 +40,21 @@ no las dos a la vez, porque escriben los mismos archivos.
 2. Bajar el `.exe` de GitHub → Actions → última ejecución de **build** → Artifacts → `albion-recolector-win-x64`.
 3. Abrirlo (como administrador si no ve paquetes) y jugar. `--adaptadores` lista las placas de red y
    `--adaptador N` elige una; `--carpeta DIR` guarda en otra carpeta; `--pcap archivo` lee una captura grabada.
+
+## Loot y party del CTA (subida directa a la web)
+
+Además de los archivos, el recolector manda a la web Smogg el loot del CTA activo (loot logger) y la party.
+No hace falta vincular cuenta: cada instalación genera su id y secreto (`%LOCALAPPDATA%\AlbionRecolector\install.json`).
+
+- **Activar**: una sola vez `AlbionRecolector --supabase-url https://xxxx.supabase.co --supabase-clave CLAVE_PUBLICA`
+  (queda en `%LOCALAPPDATA%\AlbionRecolector\smogg.json`; también sirven `SMOGG_SUPABASE_URL` / `SMOGG_SUPABASE_KEY`).
+  Hace falta haber corrido en Supabase las migraciones v21, v22 y v24.
+- **Cuándo manda**: pregunta cada minuto si hay un CTA (`recolector_pub_cta_active`: inscripciones, en curso, o
+  terminado hace menos de 2 h). Loot solo con el CTA en curso o terminado: cada 12 minutos y una última vez al
+  terminar (`recolector_pub_cta_loot_push`, lotes de 500, idempotentes). La party la manda cuando cambia
+  (`recolector_pub_cta_party`), también durante las inscripciones.
+- **Cómo se lee**: evento `OtherGrabbedLoot` (278): de quién (1), quién lo agarró (2), plata (3, se ignora),
+  ítem (4) y cantidad (5). La guild (8) y la alianza (51) salen de `NewCharacter` cuando se ve al jugador cerca;
+  si todavía no se lo vio quedan vacías. El nombre en inglés sale de `items.txt`; región fija (`servidor.region`).
+- **Límites conocidos**: el loot vive en memoria (si se cierra el programa en medio del CTA se pierde lo que no se
+  mandó todavía); el número de línea sale de la hora, así que una corrida nueva no pisa lo ya enviado.
