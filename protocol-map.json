@@ -43,10 +43,12 @@
   "servidor": { "region": "West" },
 
   "volcado_guild": {
-    "descripcion": "Solo para --volcar-guild: candidatos para la lista de miembros (tecla G) y las conexiones. Códigos sacados de EventCodes.cs / OperationCodes.cs de SA (sin parámetros conocidos). Nombres: 103 GuildUpdate, 104 GuildPlayerUpdated, 105 InvitedToGuild, 106 GuildMemberWorldUpdate, 137 GuildMemberTerritoryUpdate, 349 GuildFullAccessTagsUpdated, 350 GuildAccessTagUpdated; operación 309 QueryGuildPlayerStats.",
-    "eventos": [103, 104, 105, 106, 137, 349, 350],
+    "descripcion": "Solo para --volcar-guild: candidatos para la lista de miembros (tecla G) y las conexiones. Códigos sacados de EventCodes.cs / OperationCodes.cs de SA. 104 GuildPlayerUpdated (visto 2026-12-18: 0 guid, 1 nombre, 2 true si está conectado / falta si se desconectó, 3 hora UTC en ticks .NET), 105 InvitedToGuild, 106 GuildMemberWorldUpdate, 137 GuildMemberTerritoryUpdate, 349 GuildFullAccessTagsUpdated, 350 GuildAccessTagUpdated; operación 309 QueryGuildPlayerStats. 103 GuildUpdate quedó afuera: son los datos de la guild (15 nombre, 16 alianza, 21 cantidad de miembros) y se repite cada pocos segundos.",
+    "eventos": [104, 105, 106, 137, 349, 350],
+    "aprender_de": [104],
     "operaciones": [309],
-    "lista_textos_minima": 10
+    "lista_textos_minima": 10,
+    "primeras_operaciones": 3
   },
 
   "datos": {
