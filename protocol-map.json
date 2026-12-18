@@ -25,6 +25,8 @@
     "PartyDisbanded":            { "codigo": 231, "params": {} },
     "PartyPlayerJoined":         { "codigo": 232, "params": { "guid": 1, "nombre": 2 } },
     "PartyPlayerLeft":           { "codigo": 234, "params": { "guid": 1 } },
+    "GuildInfo":                 { "codigo": 103, "params": { "nombres": 2, "conectados": 3, "ultimaVez": 4, "guild": 15, "alianza": 16 } },
+    "GuildMemberUpdated":        { "codigo": 104, "params": { "guid": 0, "nombre": 1, "conectado": 2, "hora": 3 } },
     "GuildVaultInfo":            { "codigo": 412, "params": { "objectId": 0, "lugar": 1, "guids": 2, "nombres": 3, "iconos": 4 } },
     "BankVaultInfo":             { "codigo": 413, "params": { "objectId": 0, "lugar": 1, "guids": 2, "nombres": 3, "iconos": 4 } }
   },
@@ -56,6 +58,11 @@
       "descripcion": "Quién agarró qué y de quién (loot logger). Se manda a la web en cada CTA activo (recolector_pub_cta_loot_push, v24). La plata (esPlata) se ignora.",
       "usa": ["OtherGrabbedLoot", "NewCharacter"],
       "fuente_sa": "Network/Events/GrabbedLootEvent.cs, Network/Handler/OtherGrabbedLootEventHandler.cs, Network/Events/NewCharacterEvent.cs (guild 8, alianza 51)"
+    },
+    "conectados": {
+      "descripcion": "Quién de la guild está conectado. La lista llega una sola vez al entrar con el personaje (GuildInfo largo: nombres, conectado, última vez); después GuildMemberUpdated por cada cambio (conectado = true o no viene). Se manda a la web durante el CTA (recolector_pub_cta_presence_push, v34). Visto en captura propia 2026-12-18 (SA no lo lee).",
+      "usa": ["GuildInfo", "GuildMemberUpdated"],
+      "fuente_sa": "ninguna: EventCodes.cs solo nombra GuildUpdate (103) y GuildPlayerUpdated (104)"
     },
     "party": {
       "descripcion": "Miembros de la party y el equipo que se les vio. Sale en Party.json.",

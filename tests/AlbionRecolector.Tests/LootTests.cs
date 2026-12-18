@@ -125,6 +125,100 @@ public class LootTests
         }
         public Task PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct)
         { Parties.Add(players.ToList()); return Task.CompletedTask; }
+        public List<(string Guild, bool Full, List<PresenceChange> Rows)> Presence = new();
+        public string? PresenceReason;
+        public Task<(int, string?)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct)
+        {
+            if (PresenceReason != null) return Task.FromResult((0, (string?)PresenceReason));
+            Presence.Add((guild, full, rows.ToList()));
+            return Task.FromResult((rows.Count, (string?)null));
+        }
+    }
+
+    // ---------- conectados de la guild ----------
+
+    private static void GuildList(Rig r, string guild, string[] names, bool[] online) =>
+        r.Send("GuildInfo", new() { ["guild"] = guild, ["alianza"] = "TIMBA", ["nombres"] = names, ["conectados"] = online.Cast<object>().ToArray(),
+                                    ["ultimaVez"] = names.Select(_ => r.Now.Ticks).ToArray() });
+
+    private static void MemberUpdated(Rig r, string name, bool online)
+    {
+        var v = new Dictionary<string, object?> { ["guid"] = Guid.NewGuid().ToByteArray(), ["nombre"] = name, ["hora"] = r.Now.Ticks };
+        if (online) v["conectado"] = true;     // al desconectarse el parámetro no viene
+        r.Send("GuildMemberUpdated", v);
+    }
+
+    [Fact]
+    public void Lee_la_lista_de_la_guild_y_las_conexiones()
+    {
+        var r = new Rig();
+        r.Send("GuildInfo", new() { ["guild"] = "Smogg", ["alianza"] = "TIMBA" });           // versión corta: solo la guild
+        Assert.Equal("Smogg", r.D.Guild.Guild);
+        Assert.Null(r.D.Guild.ListAtUtc);
+
+        GuildList(r, "Smogg", new[] { "Daitza", "NicoVian", "ABUGIGINA" }, new[] { false, true, true });
+        Assert.Equal(new[] { "ABUGIGINA", "NicoVian" }, r.D.Guild.OnlineNames);
+
+        MemberUpdated(r, "ABUGIGINA", true);       // sigue conectado (otra novedad): no es un cambio
+        MemberUpdated(r, "NicoVian", false);
+        MemberUpdated(r, "Daitza", true);
+        Assert.Equal(new[] { "ABUGIGINA", "Daitza" }, r.D.Guild.OnlineNames);
+        var changes = r.D.Guild.Pending(3);
+        Assert.Equal(new[] { ("NicoVian", false), ("Daitza", true) }, changes.Select(c => (c.Name, c.Online)));
+        Assert.All(changes, c => Assert.Equal("Smogg", c.Guild));
+    }
+
+    [Fact]
+    public async Task Manda_los_conectados_al_cerrar_la_inscripcion_y_despues_cada_cambio()
+    {
+        var r = new Rig();
+        var api = new FakeApi { Active = new ActiveCta(ActiveCta.Signups, "g1", 7, T0) };
+        var sync = new CtaSync(r.D, api, _ => { }, () => r.Now);
+        GuildList(r, "Smogged", new[] { "A", "B" }, new[] { true, false });
+
+        await sync.TickAsync(default);
+        Assert.Empty(api.Presence);                // en inscripciones no se manda
+
+        api.Active = api.Active with { Phase = ActiveCta.Running };
+        r.Now = T0.AddMinutes(2);
+        await sync.TickAsync(default);
+        var first = Assert.Single(api.Presence);
+        Assert.True(first.Full);
+        Assert.Equal("Smogged", first.Guild);
+        Assert.Equal(2, first.Rows.Count);
+
+        MemberUpdated(r, "B", true);
+        r.Now = T0.AddMinutes(4);
+        await sync.TickAsync(default);
+        Assert.Equal(2, api.Presence.Count);
+        Assert.False(api.Presence[1].Full);
+        Assert.Equal(("B", true), (api.Presence[1].Rows.Single().Name, api.Presence[1].Rows.Single().Online));
+
+        r.Now = T0.AddMinutes(6);
+        await sync.TickAsync(default);
+        Assert.Equal(2, api.Presence.Count);       // nada nuevo
+
+        MemberUpdated(r, "A", false);
+        api.Active = api.Active with { Phase = ActiveCta.Ended };
+        r.Now = T0.AddMinutes(8);
+        await sync.TickAsync(default);
+        r.Now = T0.AddMinutes(10);
+        await sync.TickAsync(default);
+        Assert.Equal(3, api.Presence.Count);       // el último cambio sale una sola vez al terminar
+    }
+
+    [Fact]
+    public async Task Sin_lista_manda_solo_los_cambios()
+    {
+        var r = new Rig();
+        var api = new FakeApi { Active = new ActiveCta(ActiveCta.Running, "g1", 7, T0) };
+        var sync = new CtaSync(r.D, api, _ => { }, () => r.Now);
+        r.Send("GuildInfo", new() { ["guild"] = "Smogg" });
+        MemberUpdated(r, "Daitza", true);
+        await sync.TickAsync(default);
+        var p = Assert.Single(api.Presence);
+        Assert.False(p.Full);
+        Assert.Equal("Daitza", p.Rows.Single().Name);
     }
 
     [Fact]

@@ -12,6 +12,7 @@ public sealed class CtaSync
     public static readonly TimeSpan LootEvery = TimeSpan.FromMinutes(12);
     public static readonly TimeSpan AskEvery = TimeSpan.FromMinutes(1);
     private const int BatchSize = 500;
+    private const int PresenceBatch = 400;
     private static readonly TimeSpan LootMargin = TimeSpan.FromMinutes(10);
 
     private readonly AlbionDispatcher _d;
@@ -27,6 +28,10 @@ public sealed class CtaSync
     private int _sentUpTo;
     private bool _finalDone;
     private string? _lastParty;
+    private int _presenceUpTo;
+    private int _presenceList = -1;
+    private string? _presenceGuild;
+    private bool _presenceOff;
 
     public CtaSync(AlbionDispatcher dispatcher, ISmoggApi api, Action<string> log, Func<DateTime>? clock = null)
     {
@@ -63,11 +68,13 @@ public sealed class CtaSync
             {
                 _run = (cta.GuildId, cta.RunId);
                 _sentUpTo = 0; _finalDone = false; _lastParty = null; _lastLootPush = now;
+                _presenceList = -1; _presenceOff = false;
                 _log($"CTA activo en la web ({cta.Phase}).");
             }
 
             await SyncPartyAsync(cta, now, ct);
             await SyncLootAsync(cta, now, ct);
+            await SyncPresenceAsync(cta, now, ct);
             _lastPhase = cta.Phase;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or KeyNotFoundException)
@@ -116,5 +123,54 @@ public sealed class CtaSync
         }
         _lastLootPush = now;
         if (ended) _finalDone = true;
+    }
+
+    /// <summary>
+    /// Conexiones de la guild mientras el CTA está cerrado y sin terminar (y una última vez al terminar): primero el estado
+    /// de todos (si llegó la lista al entrar con el personaje) y después cada conexión / desconexión.
+    /// </summary>
+    private async Task SyncPresenceAsync(ActiveCta cta, DateTime now, CancellationToken ct)
+    {
+        if (_presenceOff || cta.Phase == ActiveCta.Signups) return;
+        if (cta.Phase == ActiveCta.Ended && _lastPhase == ActiveCta.Ended && _presenceList >= 0) return;   // ya se mandó lo último
+
+        string? guild; int listVersion; IReadOnlyList<PresenceChange> full, pending; int last;
+        lock (_d.Sync)
+        {
+            guild = _d.Guild.Guild; listVersion = _d.Guild.ListVersion; last = _d.Guild.LastN;
+            full = _d.Guild.ListAtUtc != null ? _d.Guild.State(now) : Array.Empty<PresenceChange>();
+            pending = _d.Guild.Pending(_presenceUpTo);
+        }
+        if (guild == null) return;   // todavía no se sabe de qué guild es el personaje
+        if (guild != _presenceGuild) { _presenceGuild = guild; _presenceList = -1; }
+
+        if (_presenceList != listVersion && full.Count > 0)
+        {
+            for (int i = 0; i < full.Count; i += PresenceBatch)
+            {
+                var (_, reason) = await _api.PushPresenceAsync(cta, guild, i == 0, full.Skip(i).Take(PresenceBatch).ToList(), ct);
+                if (reason != null) { NoPresence(reason); return; }
+            }
+            _presenceList = listVersion; _presenceUpTo = last;
+            _log($"Conectados de {guild} enviados a la web ({full.Count(c => c.Online)} de {full.Count}).");
+            return;
+        }
+        if (_presenceList < 0) _presenceList = listVersion;   // sin lista: solo los cambios que se vean desde ahora
+        pending = pending.Where(c => c.Guild == guild).ToList();
+        for (int i = 0; i < pending.Count; i += PresenceBatch)
+        {
+            var batch = pending.Skip(i).Take(PresenceBatch).ToList();
+            var (_, reason) = await _api.PushPresenceAsync(cta, guild, false, batch, ct);
+            if (reason != null) { NoPresence(reason); return; }
+            _presenceUpTo = batch[^1].N;
+        }
+        if (pending.Count > 0) _log($"Conexiones de {guild} enviadas a la web: {pending.Count}.");
+    }
+
+    private void NoPresence(string reason)
+    {
+        // "signups": todavía no cerró la inscripción; "ended": terminó hace rato; "off": la web no lo usa
+        if (reason == "off") _presenceOff = true;
+        _log($"La web no tomó las conexiones todavía ({reason}).");
     }
 }

@@ -170,7 +170,7 @@ public static class Program
         StreamWriter? dumpFile = null;
         if (opts.DumpGuild)
         {
-            var dumpDir = opts.Folder ?? SmoggFolder.DefaultFolder;   // a mano del usuario, no en la carpeta temporal
+            var dumpDir = opts.Folder ?? SmoggFolder.LegacyFolder;   // a mano del usuario, no en la carpeta temporal
             Directory.CreateDirectory(dumpDir);
             var dumpPath = Path.Combine(dumpDir, "VolcadoGuild.txt");
             dumpFile = new StreamWriter(dumpPath, append: true, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
@@ -222,11 +222,19 @@ public static class Program
             var started = DateTime.UtcNow;
             var lastDiag = started;
             bool warned = false, reportedFirst = false;
-            int lastDumpCount = 0;
+            int lastDumpCount = 0, lastGuildList = 0;
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
+                lock (dispatcher.Sync)
+                {
+                    if (dispatcher.Guild.ListVersion != lastGuildList)
+                    {
+                        lastGuildList = dispatcher.Guild.ListVersion;
+                        Log($"Lista de {dispatcher.Guild.Guild}: {dispatcher.Guild.MemberCount} miembros, {dispatcher.Guild.OnlineCount} conectados.");
+                    }
+                }
                 if (guildDump != null && guildDump.Count != lastDumpCount)
                 {
                     lastDumpCount = guildDump.Count;

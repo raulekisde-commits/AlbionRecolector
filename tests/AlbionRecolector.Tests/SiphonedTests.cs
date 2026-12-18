@@ -119,9 +119,9 @@ public class SiphonedTests
 
             var text = File.ReadAllText(Path.Combine(dir, "EnergiaSifonada.txt"));
             Assert.Equal(
-                "\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"\n" +
-                "\"2026-12-12 08:05:09\"\t\"Bruno\"\t\"Withdrawal\"\t\"-40\"\n" +
-                "\"2026-12-12 11:00:00\"\t\"Wuju\"\t\"Deposit\"\t\"250\"\n", text);
+                "\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"\t\"Guild\"\n" +       // sin la lista de guild, Guild vacía
+                "\"2026-12-12 08:05:09\"\t\"Bruno\"\t\"Withdrawal\"\t\"-40\"\t\"\"\n" +
+                "\"2026-12-12 11:00:00\"\t\"Wuju\"\t\"Deposit\"\t\"250\"\t\"\"\n", text);
 
             // reinicio: lee el archivo y la misma página no suma nada ni reescribe
             var (d2, parser2) = Setup();
@@ -136,5 +136,23 @@ public class SiphonedTests
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
+    }
+
+    [Fact]
+    public void La_misma_fila_en_Smogg_y_en_Smogged_son_dos_movimientos_y_el_archivo_guarda_la_guild()
+    {
+        var t = new SiphonedTracker(2);
+        t.OnRequest(2);
+        var when = new DateTime(2026, 12, 18, 3, 0, 0, DateTimeKind.Utc).Ticks;
+        Assert.Equal(1, t.OnLogs(new[] { "Daitza" }, new[] { 50_0000L }, new[] { when }, "Smogg"));
+        Assert.Equal(0, t.OnLogs(new[] { "Daitza" }, new[] { 50_0000L }, new[] { when }, "Smogg"));
+        Assert.Equal(1, t.OnLogs(new[] { "Daitza" }, new[] { 50_0000L }, new[] { when }, "Smogged"));
+
+        var text = AlbionRecolector.Export.SmoggFolder.ToText(t.Snapshot());
+        Assert.StartsWith("\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"\t\"Guild\"", text);
+        var back = AlbionRecolector.Export.SmoggFolder.ParseText(text);
+        Assert.Equal(new[] { "Smogg", "Smogged" }, back.Select(e => e.Guild).OrderBy(g => g));
+        // un archivo de antes (sin la columna Guild) se sigue leyendo
+        Assert.Equal("", AlbionRecolector.Export.SmoggFolder.ParseText("\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"\n\"2026-12-18 03:00:00\"\t\"X\"\t\"Deposit\"\t\"5\"\n").Single().Guild);
     }
 }

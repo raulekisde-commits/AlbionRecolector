@@ -1,7 +1,8 @@
 namespace AlbionRecolector.Albion;
 
 /// <summary>Un movimiento del log de energía sifonada de la guild. Cantidad con signo: depósito +, retiro −.</summary>
-public sealed record SiphonedEntry(long Ticks, string Player, long Amount)
+/// <summary>Guild: de qué guild es el log (Smogg / Smogged); "" si no se supo (archivos viejos o sin la lista de guild).</summary>
+public sealed record SiphonedEntry(long Ticks, string Player, long Amount, string Guild = "")
 {
     public DateTime WhenUtc => new(Math.Clamp(Ticks, DateTime.MinValue.Ticks, DateTime.MaxValue.Ticks), DateTimeKind.Utc);
 }
@@ -19,7 +20,7 @@ public sealed class SiphonedTracker
     private const long FixPointScale = 10_000;
 
     private readonly int _energyTab;
-    private readonly HashSet<(string Player, long Amount, long Ticks)> _seen = new();
+    private readonly HashSet<(string Guild, string Player, long Amount, long Ticks)> _seen = new();
     private readonly List<SiphonedEntry> _entries = new();
     private int? _currentTab;
 
@@ -48,7 +49,7 @@ public sealed class SiphonedTracker
     }
 
     /// <summary>Procesa una respuesta. Devuelve cuántas filas eran nuevas, o null si no era la pestaña de energía.</summary>
-    public int? OnLogs(IReadOnlyList<string> users, IReadOnlyList<long> quantities, IReadOnlyList<long> timestamps)
+    public int? OnLogs(IReadOnlyList<string> users, IReadOnlyList<long> quantities, IReadOnlyList<long> timestamps, string? guild = null)
     {
         if (_currentTab != _energyTab) return null;
         // tres listas en paralelo: si no coinciden el paquete no se entiende y no se adivina (igual que SA)
@@ -59,7 +60,7 @@ public sealed class SiphonedTracker
         {
             if (string.IsNullOrWhiteSpace(users[i])) continue;
             // el servidor manda lo más nuevo primero; no se usa el orden: al guardar se ordena por fecha
-            if (Add(new SiphonedEntry(timestamps[i], users[i].Trim(), quantities[i] / FixPointScale))) added++;
+            if (Add(new SiphonedEntry(timestamps[i], users[i].Trim(), quantities[i] / FixPointScale, guild?.Trim() ?? string.Empty))) added++;
         }
         if (added > 0) Changed = true;
         return added;
@@ -70,7 +71,8 @@ public sealed class SiphonedTracker
         // el archivo guarda segundos: se redondea acá para que lo leído del archivo y lo recién visto den la misma clave
         e = e with { Ticks = e.Ticks - e.Ticks % TimeSpan.TicksPerSecond };
         if (e.Amount == 0 || string.IsNullOrWhiteSpace(e.Player)) return false;
-        if (!_seen.Add((e.Player.ToLowerInvariant(), e.Amount, e.Ticks))) return false;
+        // con dos guilds (Smogg y Smogged) puede haber la misma fila en los dos logs: la guild es parte de la clave
+        if (!_seen.Add((e.Guild.ToLowerInvariant(), e.Player.ToLowerInvariant(), e.Amount, e.Ticks))) return false;
         _entries.Add(e);
         return true;
     }
