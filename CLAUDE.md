@@ -49,14 +49,14 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
 ## Pendiente de decidir
 - [x] Datos: party (con equipo), estimados de ítems y pestañas del banco / cofre de la guild (portados de SA). Pendiente sugerido: precios y órdenes del mercado.
 - [x] Lenguaje: C#/.NET 8 con Npcap (SharpPcap). Código en `src/AlbionRecolector/`, pruebas en `tests/`.
-- [x] Envío a la web: archivos en `%USERPROFILE%\Smogg-SA` con el formato de la copia Smogg SA (ver `docs/smogg.md`). La web los lee sin cambios.
+- [x] Envío a la web: por internet (`Cloud/`). En disco, carpeta temporal `%TEMP%\AlbionRecolector` solo con lo pendiente; `--carpeta` guarda todo con el formato de la copia Smogg SA (ver `docs/smogg.md`).
 
 ## Mapa del código
 - `Photon/`: `PhotonPacketParser` (paquete, comandos, fragmentos) y `Protocol18Reader` (deserializador). Escritos de cero.
 - `Protocol/`: `ProtocolMap` (lee `protocol-map.json`; el código pide eventos por nombre) y `Params` (lectura tolerante de parámetros).
 - `Albion/`: `AlbionDispatcher` (código 252/253 → lector), `PartyTracker`, `ItemTracker` (estimados), `VaultTracker` (pestañas), `GameData` (items.txt / world.txt de ao-bin-dumps).
 - `Export/`: `SmoggFolder` (formato de los JSON) y `SmoggExporter` (guarda lo que cambió cada 3 s).
-- `Cloud/`: `CloudConfig` (enlace SMGR1.), `CloudSender` (POST a `recolector_push` de Supabase) y `CloudExporter` (solo cambios, lotes, reintentos). Ver `docs/smogg.md`.
+- `Cloud/`: `CloudConfig` (enlace SMGR1.), `CloudSender` (POST a `recolector_push` de Supabase) y `CloudExporter` (solo lo que la web no tiene, lotes de pestañas ≤20 y ~300 KB, reintentos por tipo). Ver `docs/smogg.md`.
 - `Capture/`: `PcapCapture` (Npcap, solo escucha) y `UdpExtractor`.
 
 ## Ramas y versiones
@@ -69,7 +69,8 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
 - RPC que usa hoy: `recolector_pub_push`, `recolector_push`, `recolector_pub_cta_active`, `recolector_pub_cta_party`,
   `recolector_pub_cta_loot_push`. Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
   migración en `smogg-web-stock`: leer su definición en la base antes de cambiar lo que se manda.
-- Archivos de `%USERPROFILE%\Smogg-SA`: mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.
+- Archivos de la carpeta (temporal o `--carpeta`): mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.
+- `protocol-map.json` va como recurso dentro del .exe (`ProtocolMap.LoadEmbedded`); uno al lado del programa tiene prioridad.
 
 ## Pruebas
 - `dotnet test AlbionRecolector.sln -c Release` (.NET 8 SDK; si no está instalado, correr el workflow `build`).

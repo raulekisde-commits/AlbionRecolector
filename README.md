@@ -17,8 +17,12 @@ tests/                    Pruebas (dotnet test) y paquetes grabados en tests/cap
 
 ## Qué lee hoy
 Party (con el equipo de cada uno), estimados de los ítems y pestañas del banco / cofre de la guild.
-Los guarda en `%USERPROFILE%\Smogg-SA` con el mismo formato que la copia Smogg SA, así la web Smogg
-los toma sin cambios. Detalle en [`docs/smogg.md`](docs/smogg.md).
+Los manda a la web Smogg por internet y guarda en una carpeta temporal (`%TEMP%\AlbionRecolector`) solo lo que
+la web todavía no recibió. Con `--carpeta %USERPROFILE%\Smogg-SA` guarda todo como antes (mismo formato que la copia
+Smogg SA, para subirlo a mano). Detalle en [`docs/smogg.md`](docs/smogg.md).
+
+El Release arma un solo `AlbionRecolector.exe` (no necesita .NET; sí Npcap). `protocol-map.json` va adentro del .exe;
+si se pone uno al lado del programa, se usa ese.
 
 ## Compilar y probar
 ```

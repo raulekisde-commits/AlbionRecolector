@@ -32,8 +32,18 @@ public sealed class SmoggFolder
 
     public string Folder { get; }
 
-    public static string DefaultFolder =>
+    /// <summary>Carpeta de antes (y de Smogg SA). Se usa solo con --carpeta, o para pasar a la temporal lo que había.</summary>
+    public static string LegacyFolder =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Smogg-SA");
+
+    /// <summary>
+    /// Carpeta por defecto: temporal (%TEMP%\AlbionRecolector). Ahí queda solo lo que la web todavía no tiene: las pestañas
+    /// ya enviadas se borran del archivo, y los estimados guardan qué valor ya tiene la web para no repetirlo.
+    /// </summary>
+    public static string TempFolder => Path.Combine(Path.GetTempPath(), "AlbionRecolector");
+
+    /// <summary>true si en la carpeta hay algo de una corrida anterior.</summary>
+    public bool HasData => new[] { VaultsFile, EstimatesFile, PartyFile, SiphonedFile }.Any(f => File.Exists(Path.Combine(Folder, f)));
 
     // ---------- formato de los archivos ----------
 
@@ -74,6 +84,10 @@ public sealed class SmoggFolder
         [JsonPropertyName("TS")] public long Ticks { get; set; }
         [JsonPropertyName("MV")] public long ValueInternal { get; set; }
         [JsonPropertyName("Q")] public int Quality { get; set; }
+
+        /// <summary>Extra de AlbionRecolector (la web y SA lo ignoran): valor y fecha (ticks) que ya tiene la web, para no repetirlo.</summary>
+        [JsonPropertyName("SV")] public long? SentValue { get; set; }
+        [JsonPropertyName("ST")] public long? SentTicks { get; set; }
     }
 
     public sealed class PartyDto
@@ -110,7 +124,8 @@ public sealed class SmoggFolder
         }).ToList()
     }).ToList();
 
-    public static List<EstimateDto> ToDto(IReadOnlyDictionary<string, Dictionary<int, Estimate>> estimates) => estimates
+    public static List<EstimateDto> ToDto(IReadOnlyDictionary<string, Dictionary<int, Estimate>> estimates,
+        Func<string, int, Estimate?>? sent = null) => estimates
         .OrderBy(e => e.Key, StringComparer.Ordinal)
         .Select(e => new EstimateDto
         {
@@ -119,7 +134,9 @@ public sealed class SmoggFolder
             {
                 Ticks = q.Value.SeenUtc.Ticks,
                 ValueInternal = q.Value.ValueInternal,
-                Quality = q.Key
+                Quality = q.Key,
+                SentValue = sent?.Invoke(e.Key, q.Key)?.ValueInternal,
+                SentTicks = sent?.Invoke(e.Key, q.Key)?.SeenUtc.Ticks
             }).ToList()
         }).ToList();
 
@@ -146,6 +163,10 @@ public sealed class SmoggFolder
                 if (v.ValueInternal > 0 && v.Ticks > 0 && v.Ticks <= DateTime.MaxValue.Ticks)
                 {
                     items.SetEstimate(e.Name, v.Quality, new Estimate(v.ValueInternal, new DateTime(v.Ticks, DateTimeKind.Utc)));
+                }
+                if (v.SentValue is long sv && sv > 0 && v.SentTicks is long st && st > 0 && st <= DateTime.MaxValue.Ticks)
+                {
+                    items.MarkSent(e.Name, v.Quality, new Estimate(sv, new DateTime(st, DateTimeKind.Utc)));
                 }
             }
         }
@@ -176,7 +197,8 @@ public sealed class SmoggFolder
 
         if (est != null || list != null)
         {
-            log($"Se cargó lo que ya había en {Folder}: {est?.Count ?? 0} ítems con estimado, {list?.Count ?? 0} lugares con banco.");
+            var tabs = list?.Sum(v => v.VaultContainer.Count) ?? 0;
+            log($"Se cargó lo que había en {Folder}: {est?.Count ?? 0} ítems con estimado, {tabs} pestañas.");
         }
     }
 

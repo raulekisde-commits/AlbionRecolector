@@ -10,6 +10,12 @@ public sealed class SmoggExporter
     private readonly Action<string> _log;
     private readonly Func<DateTime> _clock;
 
+    /// <summary>
+    /// Si se da, las pestañas para las que devuelve true (la web ya las tiene) no se escriben en Vaults.json: en la carpeta
+    /// temporal queda solo lo pendiente. Sin esto (con --carpeta o sin clave personal) se guardan todas, como antes.
+    /// </summary>
+    public Func<VaultTab, bool>? SkipSentTab { get; init; }
+
     public SmoggExporter(AlbionDispatcher dispatcher, SmoggFolder folder, Action<string> log, Func<DateTime>? clock = null)
     {
         _d = dispatcher;
@@ -32,13 +38,20 @@ public sealed class SmoggExporter
 
             if (_d.Vaults.Changed)
             {
-                vaults = SmoggFolder.ToDto(_d.Vaults.Vaults);
+                var skip = SkipSentTab;
+                var source = skip == null ? _d.Vaults.Vaults : _d.Vaults.Vaults.Select(v =>
+                {
+                    var copy = new Vault { ClusterIndex = v.ClusterIndex, Location = v.Location, MapType = v.MapType };
+                    copy.Tabs.AddRange(v.Tabs.Where(t => t.LastUpdate != DateTime.MinValue && !skip(t)));
+                    return copy;
+                }).Where(v => v.Tabs.Count > 0).ToList();
+                vaults = SmoggFolder.ToDto(source);
                 _d.Vaults.Changed = false;
             }
 
             if (_d.Items.EstimatesChanged)
             {
-                estimates = SmoggFolder.ToDto(_d.Items.Estimates);
+                estimates = SmoggFolder.ToDto(_d.Items.Estimates, _d.Items.SentEstimate);
                 _d.Items.EstimatesChanged = false;
             }
 

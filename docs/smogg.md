@@ -1,9 +1,12 @@
 # Party, estimados y pestañas para la web Smogg
 
 AlbionRecolector lee de forma pasiva los paquetes del juego (igual que StatisticsAnalysis) y escribe
-**los mismos archivos que la copia Smogg SA** en `%USERPROFILE%\Smogg-SA`. La web Smogg ya lee esa
-carpeta, así que no hay que cambiar nada en la web: se usa una de las dos (Smogg SA o AlbionRecolector),
-no las dos a la vez, porque escriben los mismos archivos.
+**los mismos archivos que la copia Smogg SA**. Por defecto los guarda en una carpeta temporal
+(`%TEMP%\AlbionRecolector`) y ahí deja solo lo que la web todavía no recibió por internet: las pestañas ya enviadas
+se borran de `Vaults.json`, y cada estimado anota qué valor ya tiene la web (campos extra `SV`/`ST`, que la web y SA
+ignoran). Al abrir el programa por primera vez con esta versión, se trae lo que había en `%USERPROFILE%\Smogg-SA` y
+se manda lo que falte. Con `--carpeta %USERPROFILE%\Smogg-SA` se guarda todo como antes, para subirlo a mano en la web
+(se usa una de las dos, Smogg SA o AlbionRecolector, no las dos a la vez, porque escriben los mismos archivos).
 
 | Archivo | Qué tiene | Dónde lo usa la web |
 |---|---|---|
@@ -68,12 +71,13 @@ Cómo se cuidan las limitaciones:
 | Que no llenen la base de basura (el envío público no tiene login) | Validación estricta de nombres, calidades, fechas y valores; 300 KB por envío; 30 envíos/min por instalación; altas nuevas: 5 por hora por IP (dato de mejor esfuerzo), 30 por minuto en total y 3000 instalaciones máximo (se borran las inactivas hace 14 días); 60 000 filas de estimados. |
 | Que alguien falsee un precio | Por ítem y calidad se guardan los 5 reportes más nuevos de instalaciones distintas y la web usa la **mediana**. Una instalación no puede mover el valor. |
 | Pestañas del banco | Solo con clave personal (hash en la base, revocable). La función rechaza party/estimados con esa clave y los públicos no pueden escribir pestañas. |
-| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda lo que cambió desde lo último que la web aceptó; la primera vez, lotes de 1500 ítems (~100 KB). |
+| Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda un estimado nuevo o con otro valor (el mismo valor, recién a las 6 h, para refrescar la fecha); la primera vez, lotes de 1500 ítems (~100 KB). |
+| Tamaño de las pestañas (`recolector_push` corta en 600 KB por envío) | Lotes de hasta 20 pestañas y ~300 KB. La web junta pestaña por pestaña. Una pestaña abierta de nuevo sin cambios no se repite (salvo pasada 1 h). |
 | Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
-| Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min). Lo pendiente se recalcula, no se pierde nada. |
+| Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min), por separado para party, pestañas y estimados (si falla uno, los otros siguen). Lo pendiente se recalcula, no se pierde nada. El mismo error se muestra una vez; los repetidos, con `--detalle`. |
 | Clave personal revocada | Se avisa una vez y dejan de mandarse las pestañas; la party y los estimados siguen. |
 
-Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el programa vuelve a mandar todo una vez (la base ignora lo ya conocido).
+Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el programa no se repite lo que la web ya tenía (queda anotado en la carpeta temporal).
 
 Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pestañas) y `migracion_recolector_v21.sql` (público) y `recolector-nube.js`.
 

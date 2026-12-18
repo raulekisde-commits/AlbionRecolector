@@ -20,8 +20,10 @@ public static class Program
           AlbionRecolector --adaptadores      lista los adaptadores
           AlbionRecolector --adaptador N      escucha solo el adaptador N
           AlbionRecolector --pcap archivo     lee una captura grabada (para probar sin jugar)
-          AlbionRecolector --carpeta DIR      guarda en DIR (por defecto %USERPROFILE%\Smogg-SA)
-          AlbionRecolector --detalle          muestra más mensajes
+          AlbionRecolector --carpeta DIR      guarda todo en DIR, como antes (por ejemplo %USERPROFILE%\Smogg-SA para subirlo a mano
+                                              en la web). Sin esto guarda en una carpeta temporal (%TEMP%\AlbionRecolector)
+                                              solo lo que la web todavía no recibió: lo ya enviado se borra del disco.
+          AlbionRecolector --detalle          muestra más mensajes (cada guardado, cada envío, errores repetidos)
           AlbionRecolector --puertos 5055,5056  usa estos puertos UDP en vez de los de protocol-map.json
           AlbionRecolector --diagnostico      si usás ExitLag u otra VPN y no llega nada: muestra por qué
                                               adaptador y puertos UDP pasa el tráfico (solo cuenta, no guarda)
@@ -49,6 +51,7 @@ public static class Program
         var opts = Options.Parse(args);
         if (opts.ShowHelp) { Console.WriteLine(Help); return 0; }
         void Log(string m) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
+        void Detail(string m) { if (opts.Verbose) Log(m); }
 
         if (opts.ListDevices)
         {
@@ -72,10 +75,10 @@ public static class Program
             return 0;
         }
 
+        // protocol-map.json al lado del programa (o con --protocol-map) tiene prioridad; si no, el que viene adentro del .exe
         var mapPath = opts.ProtocolMap ?? ProtocolMap.Find();
-        if (mapPath == null) { Log("No se encontró protocol-map.json."); return 1; }
-        var map = ProtocolMap.Load(mapPath);
-        Log($"Códigos de {mapPath} (StatisticsAnalysis {map.SyncedWithSa?[..7] ?? "?"}).");
+        var map = mapPath != null ? ProtocolMap.Load(mapPath) : ProtocolMap.LoadEmbedded();
+        Detail($"Códigos de {mapPath ?? "protocol-map.json incluido en el programa"} (StatisticsAnalysis {map.SyncedWithSa?[..7] ?? "?"}).");
 
         var game = await GameData.LoadAsync(Log);
         var items = new ItemTracker(game);
@@ -92,10 +95,22 @@ public static class Program
             Log($"Pestaña \"{tab.Name}\" ({vault.Location}): {count} casilleros con ítems{value}.");
         };
 
-        var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.DefaultFolder);
-        folder.LoadInto(items, vaults, Log);
-        folder.LoadSiphoned(dispatcher.Siphoned, Log);
-        var exporter = new SmoggExporter(dispatcher, folder, Log);
+        var useTemp = opts.Folder == null;
+        var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.TempFolder);
+        var legacy = new SmoggFolder(SmoggFolder.LegacyFolder);
+        if (useTemp && !folder.HasData && legacy.HasData)
+        {
+            // primera vez con la carpeta temporal: se trae lo de Smogg-SA para no perder nada (se manda lo que falte)
+            legacy.LoadInto(items, vaults, Log);
+            legacy.LoadSiphoned(dispatcher.Siphoned, Log);
+            vaults.Changed = items.EstimatesChanged = dispatcher.Siphoned.Changed = true;
+            Log($"Ahora se guarda en una carpeta temporal ({folder.Folder}). Lo de {legacy.Folder} ya se pasó: esa carpeta no se usa más y la podés borrar.");
+        }
+        else
+        {
+            folder.LoadInto(items, vaults, Detail);
+            folder.LoadSiphoned(dispatcher.Siphoned, Detail);
+        }
 
         if (opts.CloudRemove)
         {
@@ -134,14 +149,18 @@ public static class Program
                     : $"Prueba FALLÓ ({r}): {sender.LastError}");
                 return r == PushResult.Ok ? 0 : 1;
             }
-            cloud = new CloudExporter(dispatcher, sender, Log) { SendPublic = !opts.NoPublic };
+            cloud = new CloudExporter(dispatcher, sender, Log, detail: Detail) { SendPublic = !opts.NoPublic };
             if (!opts.NoPublic && opts.PcapFile == null) cta = new CtaSync(dispatcher, new CtaApi(cloudCfg, install, sender), Log);
             var host = new Uri(cloudCfg.Url).Host;
             var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
             var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
-            Log($"Web Smogg ({host}), solo lo que cambia: {pub}; {vaultsMsg}.");
+            Log($"Web Smogg ({host}): {pub}; {vaultsMsg}. Solo se manda lo que la web no tiene.");
             if (cta != null) Log("Con un CTA activo en la web también se manda el loot y la party del CTA.");
         }
+
+        // en la carpeta temporal se borran las pestañas que la web ya tiene (si se mandan); con --carpeta se guarda todo
+        var prune = useTemp && cloud != null && cloudCfg!.HasKey && !opts.NoCloud;
+        var exporter = new SmoggExporter(dispatcher, folder, Log) { SkipSentTab = prune ? CloudExporter.AlreadySent : null };
 
         var parser = new PhotonPacketParser(dispatcher.OnMessage);
         var parserLock = new object();
@@ -156,19 +175,21 @@ public static class Program
         if (opts.PcapFile != null)
         {
             capture.ReadFile(opts.PcapFile);
-            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
-            if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
+            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
+            if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromMinutes(2));
             Log($"Loot leído: {loot.Count} líneas.");
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
 
-        if (capture.StartLive(opts.Device, Log) == 0)
+        var opened = capture.StartLive(opts.Device, Detail);
+        if (opened == 0)
         {
-            Log("No se pudo abrir ningún adaptador. ¿Está instalado Npcap? (https://npcap.com)");
+            Log("No se pudo abrir ningún adaptador. ¿Está instalado Npcap? (https://npcap.com). Con --detalle se ve el motivo de cada uno.");
             return 1;
         }
-        Log($"Guardando en {folder.Folder}. Filtro: {capture.Filter}. Abrí el juego; Ctrl+C para salir.");
+        Detail($"Guardando en {folder.Folder}. Filtro: {capture.Filter}.");
+        Log($"Escuchando {opened} adaptador{(opened == 1 ? "" : "es")} de red. Abrí el juego; Ctrl+C para salir.");
         if (opts.Diagnostic) Log("Modo diagnóstico: cada 10 s se muestran los puertos UDP más activos por adaptador.");
 
         using var stop = new CancellationTokenSource();
@@ -181,8 +202,8 @@ public static class Program
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
-                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
-                if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
+                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
+                if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromSeconds(60), stop.Token);
                 if (cta != null) await cta.TickAsync(stop.Token);
 
                 int total = capture.TotalAlbionPackets;
@@ -208,31 +229,34 @@ public static class Program
         }
         catch (OperationCanceledException) { }
 
-        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
-        if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(10));
+        if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromSeconds(10));
+        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
         return 0;
     }
 
-    private static async Task FlushCloud(CloudExporter cloud, Action<string> log, TimeSpan limit, CancellationToken ct = default)
+    private static async Task FlushCloud(CloudExporter cloud, Action<string> log, Action<string> detail, TimeSpan limit, CancellationToken ct = default)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(limit);
         try
         {
-            var n = await cloud.FlushAsync(cts.Token);
-            if (n > 0) log($"Mandado a la web: {n} lote(s) (party / estimados / pestañas).");
+            await cloud.FlushAsync(cts.Token);
+            var s = cloud.LastSummary;
+            // pestañas y party se avisan siempre; los estimados solos (pasan todo el tiempo), solo con --detalle
+            if (s.Party || s.Tabs > 0) log($"Web ✓ {s}.");
+            else if (s.Any) detail($"Web ✓ {s}.");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }
     }
 
-    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, SiphonedTracker siphoned, Action<string> log)
+    private static void ReportWritten(IReadOnlyList<string> files, PartyTracker party, SiphonedTracker siphoned, Action<string> log, Action<string> detail)
     {
         if (files.Contains(SmoggFolder.PartyFile))
         {
             log($"Party ({party.MemberNames.Count}): {string.Join(", ", party.MemberNames)}");
         }
         if (files.Contains(SmoggFolder.SiphonedFile)) log($"Energía sifonada: {siphoned.Entries.Count} movimientos en total.");
-        if (files.Count > 0) log($"Guardado: {string.Join(", ", files)}");
+        if (files.Count > 0) detail($"Guardado: {string.Join(", ", files)}");
     }
 
     private sealed class Options

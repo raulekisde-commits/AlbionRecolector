@@ -7,24 +7,37 @@ using AlbionRecolector.Export;
 namespace AlbionRecolector.Cloud;
 
 /// <summary>
-/// Manda a la web Smogg (por internet) lo mismo que SmoggExporter guarda en la carpeta, pero solo lo que cambió desde el último envío
-/// que la web aceptó. Dos niveles:
+/// Manda a la web Smogg (por internet) lo mismo que SmoggExporter guarda en la carpeta, pero solo lo que la web todavía no tiene.
+/// Dos niveles:
 ///  PÚBLICOS (los manda toda instalación, sin clave personal; la web los junta de todas):
 ///  - party:   completa (son pocos bytes), solo si cambió y como mucho cada 5 s.
-///  - est:     solo los estimados nuevos o con otro valor, en lotes de 1500 ítems (~100 KB), como mucho cada 30 s.
-///             La primera vez se manda todo (~440 KB en 4-5 lotes); después casi nada.
+///  - est:     solo los estimados nuevos o con otro valor (o con el mismo valor pero visto hace más de 6 h, para refrescar
+///             la fecha), en lotes de 1500 ítems (~100 KB), como mucho cada 30 s.
 ///  RESTRINGIDOS (solo con clave personal, creada por staff en la web):
-///  - vaults:  pestañas del banco / cofre: solo las nuevas o actualizadas, como mucho cada 10 s.
+///  - vaults:  pestañas del banco / cofre con contenido nuevo, en lotes de hasta 20 pestañas y ~300 KB (la web corta en 600 KB
+///             por envío y junta pestaña por pestaña, así que partir no pierde nada). Si se vuelve a abrir una pestaña igual,
+///             no se manda de nuevo (salvo que haga más de 1 h, para refrescar la fecha). Como mucho cada 10 s.
+/// Lo que la web aceptó queda anotado en los lectores (VaultTab.SentContent, ItemTracker.MarkSent): SmoggExporter lo usa para
+/// borrar del disco las pestañas ya enviadas y para recordar los estimados enviados al volver a abrir el programa.
 /// Si falla (sin internet, la web ocupada, límite de envíos) no se pierde nada: lo pendiente se vuelve a calcular y se reintenta
-/// con espera creciente (5 s, 10 s, 20 s… hasta 5 min). Si la web rechaza la clave personal, se dejan de mandar las pestañas
-/// (lo público sigue); si rechaza el envío público, se deja de mandar. Siempre se avisa una vez.
+/// con espera creciente (5 s, 10 s, 20 s… hasta 5 min), por separado para cada tipo (si fallan las pestañas, la party y los
+/// estimados siguen). El mismo error se avisa una vez; los repetidos solo con --detalle. Si la web rechaza la clave personal,
+/// se dejan de mandar las pestañas (lo público sigue); si rechaza el envío público, se deja de mandar.
 /// </summary>
 public sealed class CloudExporter
 {
     public const int EstimateChunk = 1500;
+    /// <summary>Pestañas por envío como mucho (la web acepta 50 lugares y 600 KB por envío).</summary>
+    public const int VaultTabsChunk = 20;
+    /// <summary>Bytes de pestañas por envío como mucho (la mitad del límite de la web, para tener margen).</summary>
+    public const int VaultBytesChunk = 300_000;
     public static readonly TimeSpan PartyEvery = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan VaultsEvery = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan EstimatesEvery = TimeSpan.FromSeconds(30);
+    /// <summary>Una pestaña igual a la ya enviada se vuelve a mandar recién pasado este tiempo (solo para refrescar la fecha).</summary>
+    public static readonly TimeSpan VaultRefresh = TimeSpan.FromHours(1);
+    /// <summary>Un estimado con el mismo valor se vuelve a mandar recién pasado este tiempo (solo para refrescar la fecha).</summary>
+    public static readonly TimeSpan EstimateRefresh = TimeSpan.FromHours(6);
     /// <summary>La web acepta como mucho 30 envíos por minuto por clave: un lote cada 2 s.</summary>
     public static readonly TimeSpan BetweenBatches = TimeSpan.FromSeconds(2);
 
@@ -33,22 +46,23 @@ public sealed class CloudExporter
     private readonly AlbionDispatcher _d;
     private readonly ICloudSink _sink;
     private readonly Action<string> _log;
+    private readonly Action<string> _detail;
     private readonly Func<DateTime> _clock;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
-    private readonly Dictionary<string, Dictionary<int, Estimate>> _sentEst = new();
-    private readonly Dictionary<Guid, (DateTime LastUpdate, long? Silver)> _sentTabs = new();
     private string? _sentParty;
     private readonly Dictionary<string, DateTime> _lastSent = new();
-    private int _failures;
-    private DateTime _nextTry = DateTime.MinValue;
+    private readonly Dictionary<string, int> _failures = new();
+    private readonly Dictionary<string, DateTime> _nextTry = new();
+    private readonly Dictionary<string, string> _lastError = new();
 
     public CloudExporter(AlbionDispatcher dispatcher, ICloudSink sink, Action<string> log,
-        Func<DateTime>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<DateTime>? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null, Action<string>? detail = null)
     {
         _d = dispatcher;
         _sink = sink;
         _log = log;
+        _detail = detail ?? (_ => { });
         _clock = clock ?? (() => DateTime.UtcNow);
         _delay = delay ?? ((t, ct) => Task.Delay(t, ct));
     }
@@ -62,59 +76,94 @@ public sealed class CloudExporter
     /// <summary>Con false no se manda nada público (party y estimados): solo las pestañas, si hay clave.</summary>
     public bool SendPublic { get; init; } = true;
 
-    private sealed record Batch(string Kind, JsonNode Payload, string What, Action Commit);
+    /// <summary>Qué aceptó la web en el último FlushAsync (para el resumen de la consola).</summary>
+    public sealed record Summary(bool Party, int Tabs, int Estimates)
+    {
+        public bool Any => Party || Tabs > 0 || Estimates > 0;
+
+        public override string ToString() => string.Join(", ", new[]
+        {
+            Party ? "la party" : null,
+            Tabs > 0 ? $"{Tabs} pestaña{(Tabs == 1 ? "" : "s")}" : null,
+            Estimates > 0 ? $"{Estimates} estimado{(Estimates == 1 ? "" : "s")}" : null
+        }.Where(x => x != null));
+    }
+
+    public Summary LastSummary { get; private set; } = new(false, 0, 0);
+
+    private sealed record Batch(string Kind, JsonNode Payload, string What, int Count, Action Commit);
 
     /// <summary>Manda lo pendiente. Devuelve cuántos lotes aceptó la web.</summary>
     public async Task<int> FlushAsync(CancellationToken ct)
     {
         var now = _clock();
-        if (Disabled || now < _nextTry) return 0;
+        LastSummary = new(false, 0, 0);
+        if (Disabled) return 0;
 
         var batches = Collect(now);
         var sent = 0;
-        foreach (var b in batches)
+        var failedKinds = new HashSet<string>();
+        bool party = false; int tabs = 0, est = 0;
+        try
         {
-            if (sent > 0) await _delay(BetweenBatches, ct);
-            var r = await _sink.PushAsync(b.Kind, b.Payload, ct);
-            switch (r)
+            foreach (var b in batches)
             {
-                case PushResult.Ok:
-                    b.Commit();
-                    _lastSent[b.Kind] = _clock();
-                    sent++;
-                    if (_failures > 0) _log("Se recuperó la conexión con la web Smogg.");
-                    _failures = 0;
-                    break;
-                case PushResult.Fatal when b.Kind == "vaults":
-                    VaultsDisabled = true;
-                    _log($"La web Smogg rechazó tu clave personal ({_sink.LastError}): no se mandan más pestañas del banco. Pedí otra a staff y abrí el programa con --nube. La party y los estimados siguen.");
-                    break;
-                case PushResult.Fatal:
-                    Disabled = true;
-                    _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
-                    return sent;
-                default:
-                    _failures++;
-                    var wait = r == PushResult.Rejected
-                        ? TimeSpan.FromMinutes(5)
-                        : TimeSpan.FromSeconds(Math.Min(300, 5 * Math.Pow(2, Math.Min(_failures - 1, 6))));
-                    _nextTry = _clock() + wait;
-                    _log($"No se pudo mandar {b.What} a la web ({_sink.LastError}). Reintento en {(int)wait.TotalSeconds} s; no se pierde nada.");
-                    return sent;
+                if (failedKinds.Contains(b.Kind) || (b.Kind == "vaults" && VaultsDisabled)) continue;
+                if (sent > 0) await _delay(BetweenBatches, ct);
+                var r = await _sink.PushAsync(b.Kind, b.Payload, ct);
+                switch (r)
+                {
+                    case PushResult.Ok:
+                        lock (_d.Sync) b.Commit();
+                        _lastSent[b.Kind] = _clock();
+                        sent++;
+                        if (b.Kind == "party") party = true;
+                        else if (b.Kind == "vaults") tabs += b.Count;
+                        else est += b.Count;
+                        if (_failures.GetValueOrDefault(b.Kind) > 0 && _lastError.ContainsKey(b.Kind)) _log("Se recuperó la conexión con la web Smogg.");
+                        _failures[b.Kind] = 0;
+                        _lastError.Remove(b.Kind);
+                        break;
+                    case PushResult.Fatal when b.Kind == "vaults":
+                        VaultsDisabled = true;
+                        _log($"La web Smogg rechazó tu clave personal ({_sink.LastError}): no se mandan más pestañas del banco. Pedí otra a staff y abrí el programa con --nube. La party y los estimados siguen.");
+                        break;
+                    case PushResult.Fatal:
+                        Disabled = true;
+                        _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
+                        return sent;
+                    default:
+                        failedKinds.Add(b.Kind);
+                        var n = _failures[b.Kind] = _failures.GetValueOrDefault(b.Kind) + 1;
+                        var wait = r == PushResult.Rejected
+                            ? TimeSpan.FromMinutes(5)
+                            : TimeSpan.FromSeconds(Math.Min(300, 5 * Math.Pow(2, Math.Min(n - 1, 6))));
+                        _nextTry[b.Kind] = _clock() + wait;
+                        var msg = $"No se pudo mandar {b.What} a la web ({_sink.LastError}). Reintento en {(int)wait.TotalSeconds} s; no se pierde nada.";
+                        // el mismo error una sola vez; los repetidos, solo con --detalle
+                        if (_lastError.TryGetValue(b.Kind, out var prev) && prev == _sink.LastError) _detail(msg);
+                        else _log(msg);
+                        _lastError[b.Kind] = _sink.LastError;
+                        break;
+                }
             }
+        }
+        finally
+        {
+            LastSummary = new(party, tabs, est);
         }
         return sent;
     }
 
     private bool Due(string kind, TimeSpan every, DateTime now) =>
-        !_lastSent.TryGetValue(kind, out var last) || now - last >= every;
+        (!_nextTry.TryGetValue(kind, out var next) || now >= next)
+        && (!_lastSent.TryGetValue(kind, out var last) || now - last >= every);
 
     private List<Batch> Collect(DateTime now)
     {
         var batches = new List<Batch>();
         List<(string Name, int Q, Estimate E)>? est = null;
-        JsonNode? vaultsPayload = null;
-        List<(Guid Guid, (DateTime, long?) State)>? tabStates = null;
+        List<(Vault Vault, VaultTab Tab, int Key, int Bytes)>? tabs = null;
         JsonNode? partyPayload = null;
         string? partyKey = null;
 
@@ -134,22 +183,17 @@ public sealed class CloudExporter
             if (_sink.CanSendVaults && !VaultsDisabled && Due("vaults", VaultsEvery, now))
             {
                 _d.Vaults.ResolvePending(now);
-                var changed = new List<Vault>();
-                var states = new List<(Guid, (DateTime, long?))>();
+                tabs = new();
                 foreach (var v in _d.Vaults.Vaults)
                 {
-                    var tabs = v.Tabs.Where(t => t.LastUpdate != DateTime.MinValue
-                        && (!_sentTabs.TryGetValue(t.Guid, out var s) || s.LastUpdate != t.LastUpdate || s.Silver != t.EstimatedSilver)).ToList();
-                    if (tabs.Count == 0) continue;
-                    var copy = new Vault { ClusterIndex = v.ClusterIndex, Location = v.Location, MapType = v.MapType };
-                    copy.Tabs.AddRange(tabs);
-                    changed.Add(copy);
-                    states.AddRange(tabs.Select(t => (t.Guid, (t.LastUpdate, t.EstimatedSilver))));
-                }
-                if (changed.Count > 0)
-                {
-                    vaultsPayload = new JsonObject { ["vaults"] = JsonSerializer.SerializeToNode(SmoggFolder.ToDto(changed), Json) };
-                    tabStates = states;
+                    foreach (var t in v.Tabs)
+                    {
+                        if (!NeedsSend(t, now, out var key)) continue;
+                        var one = new Vault { ClusterIndex = v.ClusterIndex, Location = v.Location, MapType = v.MapType };
+                        one.Tabs.Add(t);
+                        var bytes = JsonSerializer.SerializeToUtf8Bytes(SmoggFolder.ToDto(new[] { one }), Json).Length;
+                        tabs.Add((v, t, key, bytes));
+                    }
                 }
             }
 
@@ -160,18 +204,48 @@ public sealed class CloudExporter
                 {
                     foreach (var (q, e) in byQ)
                     {
-                        if (!_sentEst.TryGetValue(name, out var sq) || !sq.TryGetValue(q, out var old) || old != e) est.Add((name, q, e));
+                        var old = _d.Items.SentEstimate(name, q);
+                        if (old is not Estimate o || o.ValueInternal != e.ValueInternal || e.SeenUtc - o.SeenUtc >= EstimateRefresh) est.Add((name, q, e));
                     }
                 }
             }
         }
 
-        if (partyPayload != null) batches.Add(new Batch("party", partyPayload, "la party", () => _sentParty = partyKey));
+        if (partyPayload != null) batches.Add(new Batch("party", partyPayload, "la party", 0, () => _sentParty = partyKey));
 
-        if (vaultsPayload != null && tabStates != null)
+        if (tabs is { Count: > 0 })
         {
-            var st = tabStates;
-            batches.Add(new Batch("vaults", vaultsPayload, $"{st.Count} pestañas", () => { foreach (var (g, s) in st) _sentTabs[g] = s; }));
+            // lotes chicos: hasta VaultTabsChunk pestañas y VaultBytesChunk bytes (una pestaña sola siempre entra: máx. 1000 casilleros)
+            var group = new List<(Vault Vault, VaultTab Tab, int Key, int Bytes)>();
+            int size = 0;
+            void Close()
+            {
+                if (group.Count == 0) return;
+                var part = group.ToList();
+                var vaults = part.GroupBy(x => x.Vault).Select(g =>
+                {
+                    var copy = new Vault { ClusterIndex = g.Key.ClusterIndex, Location = g.Key.Location, MapType = g.Key.MapType };
+                    copy.Tabs.AddRange(g.Select(x => x.Tab));
+                    return copy;
+                }).ToList();
+                var payload = new JsonObject { ["vaults"] = JsonSerializer.SerializeToNode(SmoggFolder.ToDto(vaults), Json) };
+                // se anota lo que se mandó (no lo que haya ahora: si la pestaña cambió mientras tanto, se vuelve a mandar)
+                var marks = part.Select(x => (x.Tab, x.Key, x.Tab.LastUpdate)).ToList();
+                batches.Add(new Batch("vaults", payload, $"{part.Count} pestaña{(part.Count == 1 ? "" : "s")}", part.Count, () =>
+                {
+                    foreach (var (t, key, upd) in marks) { t.SentContent = key; t.SentUpdate = upd; }
+                    _d.Vaults.Changed = true; // para que SmoggExporter las saque del disco
+                }));
+                group.Clear();
+                size = 0;
+            }
+            foreach (var x in tabs)
+            {
+                if (group.Count >= VaultTabsChunk || (group.Count > 0 && size + x.Bytes > VaultBytesChunk)) Close();
+                group.Add(x);
+                size += x.Bytes;
+            }
+            Close();
         }
 
         if (est is { Count: > 0 })
@@ -189,16 +263,28 @@ public sealed class CloudExporter
                     items[g.Key] = o;
                 }
                 var entries = chunk.SelectMany(g => g).ToList();
-                batches.Add(new Batch("est", new JsonObject { ["items"] = items }, $"{chunk.Count} estimados", () =>
+                batches.Add(new Batch("est", new JsonObject { ["items"] = items }, $"{chunk.Count} estimados", chunk.Count, () =>
                 {
-                    foreach (var x in entries)
-                    {
-                        if (!_sentEst.TryGetValue(x.Name, out var sq)) _sentEst[x.Name] = sq = new();
-                        sq[x.Q] = x.E;
-                    }
+                    foreach (var x in entries) _d.Items.MarkSent(x.Name, x.Q, x.E);
+                    _d.Items.EstimatesChanged = true; // para que SmoggExporter guarde qué ya tiene la web
                 }));
             }
         }
         return batches;
     }
+
+    /// <summary>La pestaña tiene contenido que la web no tiene (o lo tiene, pero con fecha de hace más de VaultRefresh).</summary>
+    private static bool NeedsSend(VaultTab t, DateTime now, out int key)
+    {
+        key = 0;
+        if (t.LastUpdate == DateTime.MinValue || t.PendingSlots != null) return false;
+        key = t.ContentKey();
+        if (t.SentContent != key) return true;
+        return t.LastUpdate > t.SentUpdate && t.LastUpdate - t.SentUpdate >= VaultRefresh;
+    }
+
+    /// <summary>true si la web ya tiene esta pestaña tal como está (SmoggExporter la saca del disco).</summary>
+    public static bool AlreadySent(VaultTab t) =>
+        t.LastUpdate != DateTime.MinValue && t.PendingSlots == null && t.SentContent == t.ContentKey()
+        && (t.LastUpdate <= t.SentUpdate || t.LastUpdate - t.SentUpdate < VaultRefresh);
 }

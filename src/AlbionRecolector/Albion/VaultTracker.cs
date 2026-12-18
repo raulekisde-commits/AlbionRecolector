@@ -21,6 +21,24 @@ public sealed class VaultTab
 
     /// <summary>Valor estimado total (plata) con los estimados de cada ítem al abrirla; null si no se sabe.</summary>
     public long? EstimatedSilver { get; set; }
+
+    /// <summary>Huella del contenido (nombre, ítems y valor) que ya aceptó la web; null = nunca se mandó.</summary>
+    public int? SentContent { get; set; }
+
+    /// <summary>LastUpdate de la versión que ya aceptó la web.</summary>
+    public DateTime SentUpdate { get; set; } = DateTime.MinValue;
+
+    /// <summary>Huella del contenido actual: si es igual a <see cref="SentContent"/>, la web ya tiene lo mismo.</summary>
+    public int ContentKey()
+    {
+        var h = new HashCode();
+        h.Add(Name);
+        h.Add(Icon);
+        h.Add(EstimatedSilver);
+        h.Add(Items.Count);
+        foreach (var i in Items) h.Add(i);
+        return h.ToHashCode();
+    }
 }
 
 /// <summary>Un lugar con banco (una ciudad, un hideout…) y sus pestañas.</summary>
