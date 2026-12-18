@@ -10,7 +10,7 @@ namespace AlbionRecolector.Cloud;
 /// Manda a la web Smogg (por internet) lo mismo que SmoggExporter guarda en la carpeta, pero solo lo que la web todavía no tiene.
 /// Dos niveles:
 ///  PÚBLICOS (los manda toda instalación, sin clave personal; la web los junta de todas):
-///  - party:   completa (son pocos bytes), solo si cambió y como mucho cada 5 s.
+///  - party:   completa (son pocos bytes), solo si cambió, como mucho cada 5 s y solo con un CTA en curso (PartyWhen).
 ///  - est:     solo los estimados nuevos o con otro valor (o con el mismo valor pero visto hace más de 6 h, para refrescar
 ///             la fecha), en lotes de 1500 ítems (~100 KB), como mucho cada 30 s.
 ///  RESTRINGIDOS (solo con clave personal, creada por staff en la web):
@@ -76,6 +76,10 @@ public sealed class CloudExporter
     /// <summary>Con false no se manda nada público (party y estimados): solo las pestañas, si hay clave.</summary>
     public bool SendPublic { get; init; } = true;
 
+    /// <summary>Si está puesto, la party se manda solo cuando devuelve true (Program: solo con un CTA en curso,
+    /// CtaSync.Running). Sin poner, se manda siempre que cambie.</summary>
+    public Func<bool>? PartyWhen { get; init; }
+
     /// <summary>Qué aceptó la web en el último FlushAsync (para el resumen de la consola).</summary>
     public sealed record Summary(bool Party, int Tabs, int Estimates)
     {
@@ -130,7 +134,7 @@ public sealed class CloudExporter
                         break;
                     case PushResult.Fatal:
                         Disabled = true;
-                        _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
+                        _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Pestañas y recolector → Recolector en la nube) y abrí el programa con --nube.");
                         return sent;
                     default:
                         failedKinds.Add(b.Kind);
@@ -169,7 +173,7 @@ public sealed class CloudExporter
 
         lock (_d.Sync)
         {
-            if (SendPublic && Due("party", PartyEvery, now))
+            if (SendPublic && (PartyWhen == null || PartyWhen()) && Due("party", PartyEvery, now))
             {
                 var players = _d.Party.Snapshot();
                 if (players.Count > 0)

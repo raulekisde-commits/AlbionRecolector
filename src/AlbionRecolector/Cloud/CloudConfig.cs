@@ -6,7 +6,7 @@ namespace AlbionRecolector.Cloud;
 
 /// <summary>
 /// A dónde y con qué clave se mandan los datos a la web Smogg. Todo viaja en un solo "enlace" que genera la web
-/// (Cargar logs → Recolector en la nube → Crear clave): <c>SMGR1.</c> + base64url({"u": url de Supabase, "a": clave pública, "k": clave de este usuario}).
+/// (Pestañas y recolector → Recolector en la nube → Crear clave): <c>SMGR1.</c> + base64url({"u": url de Supabase, "a": clave pública, "k": clave de este usuario}).
 /// La clave pública (anon / publishable) es la misma que ya baja cualquiera que abre la web.
 /// "k" es la clave personal que crea staff: se puede revocar desde la web y solo sirve para mandar las pestañas del banco / cofre
 /// (datos restringidos). Si "k" viene vacía es el enlace público: con él cualquiera manda estimados y party (datos públicos).
@@ -43,7 +43,7 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
         link = link?.Trim();
         if (string.IsNullOrEmpty(link) || !link.StartsWith(Prefix, StringComparison.Ordinal))
         {
-            error = "El enlace tiene que empezar con " + Prefix + " (copialo de la web Smogg: Cargar logs → Recolector en la nube).";
+            error = "El enlace tiene que empezar con " + Prefix + " (copialo de la web Smogg: Pestañas y recolector → Recolector en la nube).";
             return null;
         }
         try

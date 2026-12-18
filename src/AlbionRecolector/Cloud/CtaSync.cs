@@ -4,7 +4,8 @@ namespace AlbionRecolector.Cloud;
 
 /// <summary>
 /// Mantiene la web al día durante un CTA: pregunta si hay uno activo (inscripciones, en curso, o terminado hace menos
-/// de 2 h), manda la party cuando cambia y el loot cada ~12 minutos y una última vez cuando el CTA termina.
+/// de 2 h), manda la party cuando cambia (solo con el CTA en curso: desde que cierra la inscripción hasta que termina)
+/// y el loot cada ~12 minutos y una última vez cuando el CTA termina.
 /// Los lotes son idempotentes: el servidor ignora un número de línea que ya recibió, así que reintentar no duplica.
 /// </summary>
 public sealed class CtaSync
@@ -32,6 +33,11 @@ public sealed class CtaSync
     private int _presenceList = -1;
     private string? _presenceGuild;
     private bool _presenceOff;
+    private volatile bool _running;
+
+    /// <summary>true mientras hay un CTA en curso (inscripción cerrada y sin terminar). Fuera de ese tramo no se manda la
+    /// party a la web (ni la del CTA ni la pública de CloudExporter).</summary>
+    public bool Running => _running;
 
     public CtaSync(AlbionDispatcher dispatcher, ISmoggApi api, Action<string> log, Func<DateTime>? clock = null)
     {
@@ -61,7 +67,7 @@ public sealed class CtaSync
             if (!cta.IsActive)
             {
                 if (_run != null) _log("Ya no hay CTA activo en la web.");
-                _run = null; _lastPhase = ActiveCta.None;
+                _run = null; _lastPhase = ActiveCta.None; _running = false;
                 return;
             }
             if (_run != (cta.GuildId, cta.RunId))
@@ -72,7 +78,8 @@ public sealed class CtaSync
                 _log($"CTA activo en la web ({cta.Phase}).");
             }
 
-            await SyncPartyAsync(cta, now, ct);
+            _running = cta.Phase == ActiveCta.Running;
+            if (_running) await SyncPartyAsync(cta, now, ct);
             await SyncLootAsync(cta, now, ct);
             await SyncPresenceAsync(cta, now, ct);
             _lastPhase = cta.Phase;

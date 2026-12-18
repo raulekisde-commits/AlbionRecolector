@@ -35,7 +35,7 @@ public static class Program
         incluidos los virtuales). Si a los 20 segundos de entrar al juego no llega nada, el programa avisa.
 
         Envío directo a la web Smogg por internet (además de guardar en la carpeta):
-          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube),
+          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Pestañas y recolector → Recolector en la nube),
                                               por ejemplo el de clave personal para mandar también las pestañas del banco.
                                               Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
           AlbionRecolector --login            abre la web, entrás con Discord, tocás «Vincular recolector» y listo: guarda tu clave
@@ -138,7 +138,7 @@ public static class Program
         CtaSync? cta = null;
         if (cloudCfg == null && !opts.NoCloud)
         {
-            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Cargar logs → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
+            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Pestañas y recolector → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
         }
         if (cloudCfg != null)
         {
@@ -152,13 +152,19 @@ public static class Program
                     : $"Prueba FALLÓ ({r}): {sender.LastError}");
                 return r == PushResult.Ok ? 0 : 1;
             }
-            cloud = new CloudExporter(dispatcher, sender, Log, detail: Detail) { SendPublic = !opts.NoPublic };
             if (!opts.NoPublic && opts.PcapFile == null) cta = new CtaSync(dispatcher, new CtaApi(cloudCfg, install, sender), Log);
+            var ctaNow = cta;
+            // la party solo se manda con un CTA en curso en la web (inscripción cerrada y sin terminar)
+            cloud = new CloudExporter(dispatcher, sender, Log, detail: Detail)
+            {
+                SendPublic = !opts.NoPublic,
+                PartyWhen = ctaNow == null ? () => false : () => ctaNow.Running
+            };
             var host = new Uri(cloudCfg.Url).Host;
-            var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan la party y los estimados de ítems (los ve la guild; no llevan tu cuenta)";
+            var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan los estimados de ítems y, solo durante un CTA en curso, la party (los ve la guild; no llevan tu cuenta)";
             var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
             Log($"Web Smogg ({host}): {pub}; {vaultsMsg}. Solo se manda lo que la web no tiene.");
-            if (cta != null) Log("Con un CTA activo en la web también se manda el loot y la party del CTA.");
+            if (cta != null) Log("Con un CTA en curso en la web (inscripción cerrada y sin terminar) se manda la party, el loot y quién de la guild está conectado. Fuera del CTA no se manda la party.");
         }
 
         // en la carpeta temporal se borran las pestañas que la web ya tiene (si se mandan); con --carpeta se guarda todo
