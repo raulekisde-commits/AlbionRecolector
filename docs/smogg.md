@@ -56,7 +56,7 @@ Además de guardar en la carpeta, el programa puede mandar datos a la web Smogg 
 Cómo se usa:
 1. En la web (Cargar logs → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
    Staff además crea **claves personales** (una por persona, revocables); su enlace manda también las pestañas.
-2. **No hace falta pasar nada para lo público:** el programa trae de fábrica el enlace público (`CloudConfig.DefaultPublicLink`), así que la party y los estimados se mandan solos. Solo se usa `--nube` para cambiarlo, por ejemplo por un enlace con clave personal (pestañas del banco). En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
+2. **No hace falta pasar nada para lo público:** el programa trae de fábrica el enlace público (`CloudConfig.DefaultPublicLink`), así que los estimados se mandan solos y la party también, pero solo mientras hay un CTA en curso en la web (desde que cierra la inscripción hasta que termina). Solo se usa `--nube` para cambiarlo, por ejemplo por un enlace con clave personal (pestañas del banco). En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
    `--probar-nube` = manda una prueba y dice si la web la recibió (o por qué no); `--sin-publico` = no manda party ni estimados; `--sin-nube` = esa vez nada a internet; `--nube-quitar` = borra el enlace.
 3. En la web: **Traer estimados ahora** (o automático cada 15 min), **Traer pestañas del banco…** y, en CTA, **Party del recolector (nube)**.
 
@@ -73,7 +73,7 @@ Cómo se cuidan las limitaciones:
 | Pestañas del banco | Solo con clave personal (hash en la base, revocable). La función rechaza party/estimados con esa clave y los públicos no pueden escribir pestañas. |
 | Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda un estimado nuevo o con otro valor (el mismo valor, recién a las 6 h, para refrescar la fecha); la primera vez, lotes de 1500 ítems (~100 KB). |
 | Tamaño de las pestañas (`recolector_push` corta en 600 KB por envío) | Lotes de hasta 20 pestañas y ~300 KB. La web junta pestaña por pestaña. Una pestaña abierta de nuevo sin cambios no se repite (salvo pasada 1 h). |
-| Cantidad de envíos | Party cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
+| Cantidad de envíos | Party solo con un CTA en curso en la web (inscripción cerrada y sin terminar) y cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
 | Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min), por separado para party, pestañas y estimados (si falla uno, los otros siguen). Lo pendiente se recalcula, no se pierde nada. El mismo error se muestra una vez; los repetidos, con `--detalle`. |
 | Clave personal revocada | Se avisa una vez y dejan de mandarse las pestañas; la party y los estimados siguen. |
 

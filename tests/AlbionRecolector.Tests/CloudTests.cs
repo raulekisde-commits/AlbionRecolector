@@ -34,7 +34,7 @@ public class CloudTests
 
     private static readonly DateTime T0 = new(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc);
 
-    private static (AlbionDispatcher d, CloudExporter cloud, FakeSink sink, Action<TimeSpan> advance) Setup(List<string>? log = null, bool sendPublic = true)
+    private static (AlbionDispatcher d, CloudExporter cloud, FakeSink sink, Action<TimeSpan> advance) Setup(List<string>? log = null, bool sendPublic = true, Func<bool>? partyWhen = null)
     {
         var now = T0;
         var game = new Game();
@@ -42,7 +42,7 @@ public class CloudTests
         var map = ProtocolMap.Load(FindRepoFile("protocol-map.json"));
         var d = new AlbionDispatcher(map, items, new VaultTracker(game, items), new PartyTracker(game), () => now);
         var sink = new FakeSink();
-        var cloud = new CloudExporter(d, sink, m => log?.Add(m), () => now, (_, _) => Task.CompletedTask) { SendPublic = sendPublic };
+        var cloud = new CloudExporter(d, sink, m => log?.Add(m), () => now, (_, _) => Task.CompletedTask) { SendPublic = sendPublic, PartyWhen = partyWhen };
         return (d, cloud, sink, t => now += t);
     }
 
@@ -221,6 +221,18 @@ public class CloudTests
         h.Last = null;
         Assert.Equal(PushResult.Rejected, await sender.PushAsync("vaults", new JsonObject(), default));   // sin clave no sale nada
         Assert.Null(h.Last);
+    }
+
+    [Fact]
+    public async Task La_party_publica_solo_sale_cuando_PartyWhen_lo_permite()
+    {
+        var enCta = false;
+        var (d, cloud, sink, advance) = Setup(partyWhen: () => enCta);
+        d.Party.OnPartyJoined(new[] { Guid.NewGuid() }, new[] { "Wuju" }, T0);
+        Assert.Equal(0, await cloud.FlushAsync(default));      // sin CTA en curso: nada
+        enCta = true; advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await cloud.FlushAsync(default));
+        Assert.Equal("party", sink.Pushed.Single().Kind);
     }
 
     [Fact]

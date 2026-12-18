@@ -274,9 +274,23 @@ public class LootTests
         r.D.Party.OnPartyJoined(new[] { me }, new[] { "Wuju" }, r.Now);
         r.Now = T0.AddMinutes(22);
         await sync.TickAsync(default);
+        Assert.Empty(api.Parties);   // en inscripciones no se manda la party
+        Assert.False(sync.Running);
+
+        api.Active = api.Active with { Phase = ActiveCta.Running };
+        r.Now = T0.AddMinutes(24);
         await sync.TickAsync(default);
+        await sync.TickAsync(default);
+        Assert.True(sync.Running);
         Assert.Single(api.Parties);
         Assert.Equal(new[] { "Wuju" }, api.Parties[0]);
+
+        api.Active = api.Active with { Phase = ActiveCta.Ended };
+        r.D.Party.OnPartyJoined(new[] { me, Guid.NewGuid() }, new[] { "Wuju", "Otro" }, r.Now);
+        r.Now = T0.AddMinutes(26);
+        await sync.TickAsync(default);
+        Assert.False(sync.Running);
+        Assert.Single(api.Parties);  // terminado: tampoco
     }
 
     [Fact]
