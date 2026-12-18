@@ -58,3 +58,21 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
 - `Export/`: `SmoggFolder` (formato de los JSON) y `SmoggExporter` (guarda lo que cambió cada 3 s).
 - `Cloud/`: `CloudConfig` (enlace SMGR1.), `CloudSender` (POST a `recolector_push` de Supabase) y `CloudExporter` (solo cambios, lotes, reintentos). Ver `docs/smogg.md`.
 - `Capture/`: `PcapCapture` (Npcap, solo escucha) y `UdpExtractor`.
+
+## Ramas y versiones
+- La rama real es **`main`**. La rama por defecto de GitHub apunta a `claude/project-thread-p3y6z6` (vieja): siempre
+  partir de `origin/main` y abrir los PR contra `main`.
+- Los `.exe` salen de GitHub Actions (`build.yml`, `release.yml`). No repartir binarios armados fuera de ahí: si no, el
+  código de lo que corre la gente no queda en git (pasó con la versión "loot WB").
+
+## Contratos con la web
+- RPC que usa hoy: `recolector_pub_push`, `recolector_push`, `recolector_pub_cta_active`, `recolector_pub_cta_party`,
+  `recolector_pub_cta_loot_push`. Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
+  migración en `smogg-web-stock`: leer su definición en la base antes de cambiar lo que se manda.
+- Archivos de `%USERPROFILE%\Smogg-SA`: mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.
+
+## Pruebas
+- `dotnet test AlbionRecolector.sln -c Release` (.NET 8 SDK; si no está instalado, correr el workflow `build`).
+- `tests/captures/` está vacía: cuando haya capturas `.pcap` de referencia, cada cambio de `protocol-map.json` o de
+  `Photon/` se prueba con `--pcap` offline además de las pruebas sintéticas. Ver la skill `albion-packet-analyzer`.
+- La skill `albion-sync-protocolo-red` está en `skill-pendiente/`, no en `.claude/skills/` (el README dice lo contrario).
