@@ -23,6 +23,9 @@ public static class Program
           AlbionRecolector --carpeta DIR      guarda en DIR (por defecto %USERPROFILE%\Smogg-SA)
           AlbionRecolector --detalle          muestra más mensajes
           AlbionRecolector --puertos 5055,5056  usa estos puertos UDP en vez de los de protocol-map.json
+          AlbionRecolector --volcar-guild     guarda en VolcadoGuild.txt (en la carpeta) los mensajes que pueden traer la lista
+                                              de la guild (tecla G) y las conexiones / desconexiones, para descubrir su formato.
+                                              Queda solo en tu PC; mandá ese archivo para que se programe el lector.
           AlbionRecolector --diagnostico      si usás ExitLag u otra VPN y no llega nada: muestra por qué
                                               adaptador y puertos UDP pasa el tráfico (solo cuenta, no guarda)
 
@@ -143,7 +146,24 @@ public static class Program
             if (cta != null) Log("Con un CTA activo en la web también se manda el loot y la party del CTA.");
         }
 
-        var parser = new PhotonPacketParser(dispatcher.OnMessage);
+        GuildDump? guildDump = null;
+        StreamWriter? dumpFile = null;
+        if (opts.DumpGuild)
+        {
+            Directory.CreateDirectory(folder.Folder);
+            var dumpPath = Path.Combine(folder.Folder, "VolcadoGuild.txt");
+            dumpFile = new StreamWriter(dumpPath, append: true, new System.Text.UTF8Encoding(false)) { AutoFlush = true };
+            var dumpLock = new object();
+            guildDump = new GuildDump(map, line => { lock (dumpLock) { dumpFile.WriteLine(line); } });
+            Log($"Volcado de guild activo: {dumpPath}. Tocá G en el juego, abrí la lista de miembros y esperá que alguien se conecte o desconecte.");
+        }
+        using var dumpFileDispose = dumpFile;
+
+        var parser = new PhotonPacketParser(m =>
+        {
+            dispatcher.OnMessage(m);
+            guildDump?.OnMessage(m);
+        });
         var parserLock = new object();
         void OnUdp(ReadOnlyMemory<byte> payload)
         {
@@ -159,6 +179,7 @@ public static class Program
             ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
             if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromMinutes(2));
             Log($"Loot leído: {loot.Count} líneas.");
+            if (guildDump != null) Log($"Volcado de guild: {guildDump.Count} mensajes.");
             Log($"Listo. Errores de lectura: {parser.Errors}.");
             return 0;
         }
@@ -178,10 +199,16 @@ public static class Program
             var started = DateTime.UtcNow;
             var lastDiag = started;
             bool warned = false, reportedFirst = false;
+            int lastDumpCount = 0;
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log);
+                if (guildDump != null && guildDump.Count != lastDumpCount)
+                {
+                    lastDumpCount = guildDump.Count;
+                    Log($"Volcado de guild: {guildDump.Count} mensajes guardados ({guildDump.KnownNames} nombres reconocidos).");
+                }
                 if (cloud != null) await FlushCloud(cloud, Log, TimeSpan.FromSeconds(60), stop.Token);
                 if (cta != null) await cta.TickAsync(stop.Token);
 
@@ -241,6 +268,7 @@ public static class Program
         public bool ListDevices { get; private set; }
         public bool Verbose { get; private set; }
         public bool Diagnostic { get; private set; }
+        public bool DumpGuild { get; private set; }
         public IReadOnlyList<int>? Ports { get; private set; }
         public int? Device { get; private set; }
         public string? PcapFile { get; private set; }
@@ -270,6 +298,7 @@ public static class Program
                     case "--protocol-map": o.ProtocolMap = Next(); break;
                     case "--detalle": o.Verbose = true; break;
                     case "--diagnostico": o.Diagnostic = true; break;
+                    case "--volcar-guild": o.DumpGuild = true; break;
                     case "--puertos": o.Ports = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse).ToList(); break;
                     case "--nube": o.CloudLink = Next(); break;
                     case "--sin-nube": o.NoCloud = true; break;
