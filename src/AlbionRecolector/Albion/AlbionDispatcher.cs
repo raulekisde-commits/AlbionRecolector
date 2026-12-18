@@ -19,8 +19,9 @@ public sealed class AlbionDispatcher
     private readonly HashSet<string> _itemEvents;
     private readonly Func<DateTime> _clock;
 
-    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null, SiphonedTracker? siphoned = null, LootTracker? loot = null)
+    public AlbionDispatcher(ProtocolMap map, ItemTracker items, VaultTracker vaults, PartyTracker party, Func<DateTime>? clock = null, SiphonedTracker? siphoned = null, LootTracker? loot = null, GuildTracker? guild = null)
     {
+        Guild = guild ?? new GuildTracker();
         _map = map;
         Items = items;
         Vaults = vaults;
@@ -39,6 +40,7 @@ public sealed class AlbionDispatcher
     public PartyTracker Party { get; }
     public SiphonedTracker Siphoned { get; }
     public LootTracker? Loot { get; }
+    public GuildTracker Guild { get; }
 
     public event Action<string>? Trace;
 
@@ -104,7 +106,7 @@ public sealed class AlbionDispatcher
             case "GetGuildAccountLogs":
             case "GetGuildAccountLogsLargeAmount":   // el log de 7 días (el de 24 hs es el otro); mismo formato que el de 24 hs
                 var users = p.StringList(def["usuarios"]);
-                var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]));
+                var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]), Guild.Guild);
                 if (added is int n) Trace?.Invoke($"{def.Name} (energía sifonada): {users.Count} filas, {n} nuevas.");
                 else Trace?.Invoke($"{def.Name}: se ignora (pestaña {Siphoned.CurrentTab?.ToString() ?? "desconocida"}, listas {users.Count}/{p.LongList(def["cantidades"]).Count}/{p.LongList(def["fechas"]).Count}; " +
                                    $"parámetros: {string.Join(", ", p.Select(kv => $"{kv.Key}={kv.Value?.GetType().Name ?? "null"}"))}).");
@@ -163,6 +165,15 @@ public sealed class AlbionDispatcher
                 break;
             case "PartyDisbanded":
                 Party.OnDisbanded(now);
+                break;
+
+            case "GuildInfo":
+                // la versión larga (al entrar con el personaje) trae la lista; la corta, cada pocos segundos, solo la guild
+                Guild.OnGuildInfo(p.String(def["guild"]), p.StringList(def["nombres"]), p.BoolList(def["conectados"]), now);
+                break;
+            case "GuildMemberUpdated":
+                Guild.OnMemberUpdated(p.String(def["nombre"]), p.Bool(def["conectado"]),
+                    p.Long(def["hora"]) is long t && t > 0 && t < DateTime.MaxValue.Ticks ? new DateTime(t, DateTimeKind.Utc) : null, now);
                 break;
 
             case "NewCharacter":

@@ -21,6 +21,9 @@ public interface ISmoggApi
     /// <summary>Devuelve cuántas líneas aceptó el servidor y, si no las tomó, por qué (signups / ended).</summary>
     Task<(int Accepted, string? Reason)> PushLootAsync(ActiveCta cta, IReadOnlyList<LootLine> lines, CancellationToken ct);
     Task PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct);
+    /// <summary>Conexiones de la guild (migración v34). full = estado de todos (al empezar o con una lista nueva).
+    /// Devuelve cuántas filas tomó el servidor y, si no las tomó, por qué.</summary>
+    Task<(int Accepted, string? Reason)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct);
 }
 
 /// <summary>
@@ -88,6 +91,16 @@ public sealed class CtaApi : ISmoggApi
         await CallAsync("recolector_pub_cta_party", args, ct);
     }
 
+    public async Task<(int Accepted, string? Reason)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct)
+    {
+        var arr = new JsonArray();
+        foreach (var r in rows) arr.Add(new JsonArray(r.Name, r.Online, r.AtUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")));
+        var args = Install();
+        args["p_guild"] = cta.GuildId; args["p_run"] = cta.RunId; args["p_albion_guild"] = guild; args["p_full"] = full; args["p_rows"] = arr;
+        var r2 = await CallAsync("recolector_pub_cta_presence_push", args, ct);
+        return (r2.TryGetProperty("accepted", out var a) ? a.GetInt32() : 0, r2.TryGetProperty("reason", out var why) ? why.GetString() : null);
+    }
+
     private JsonObject Install() => new() { ["p_install"] = _id.Id.ToString(), ["p_secret"] = _id.Secret };
 
     private async Task<JsonElement> CallAsync(string fn, JsonObject args, CancellationToken ct)
@@ -105,7 +118,7 @@ public sealed class CtaApi : ISmoggApi
             try { using var d = JsonDocument.Parse(body); if (d.RootElement.TryGetProperty("message", out var m)) msg = m.GetString() ?? body; } catch (JsonException) { }
             if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                msg = "La web todavía no tiene las funciones del CTA: falta correr migracion_cta_loot_v22.sql y migracion_recolector_v24.sql en Supabase.";
+                msg = "La web todavía no tiene las funciones del CTA: falta correr migracion_cta_loot_v22.sql, migracion_recolector_v24.sql y migracion_cta_conectados_v34.sql en Supabase.";
             }
             throw new HttpRequestException($"{fn}: {msg} (HTTP {(int)res.StatusCode})");
         }

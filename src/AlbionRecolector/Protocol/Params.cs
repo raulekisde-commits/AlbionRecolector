@@ -66,6 +66,18 @@ public static class Params
         };
     }
 
+    /// <summary>Lista de booleanos (bool[] u object[]).</summary>
+    public static List<bool> BoolList(this IReadOnlyDictionary<byte, object?> p, byte key)
+    {
+        if (!p.TryGetValue(key, out var v) || v is null || v is string) return new();
+        return v switch
+        {
+            bool[] a => a.ToList(),
+            IEnumerable e => e.Cast<object?>().Select(x => x is true || (x is not bool && ToLong(x) is long l && l != 0)).ToList(),
+            _ => new()
+        };
+    }
+
     public static List<string> StringList(this IReadOnlyDictionary<byte, object?> p, byte key)
     {
         if (!p.TryGetValue(key, out var v) || v is null) return new();

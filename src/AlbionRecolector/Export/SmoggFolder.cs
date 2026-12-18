@@ -217,9 +217,10 @@ public sealed class SmoggFolder
         }
     }
 
-    // ---------- energía sifonada (texto con tabulaciones: "Date" "Player" "Reason" "Amount") ----------
+    // ---------- energía sifonada (texto con tabulaciones: "Date" "Player" "Reason" "Amount" "Guild") ----------
+    // "Guild" se agregó al final (el bot busca las columnas por nombre, así que lee igual los archivos de antes)
 
-    public const string SiphonedHeader = "\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"";
+    public const string SiphonedHeader = "\"Date\"\t\"Player\"\t\"Reason\"\t\"Amount\"\t\"Guild\"";
 
     public static string ToText(IReadOnlyList<SiphonedEntry> entries)
     {
@@ -228,7 +229,8 @@ public sealed class SmoggFolder
         {
             sb.Append('"').Append(e.WhenUtc.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)).Append("\"\t\"")
               .Append(Clean(e.Player)).Append("\"\t\"").Append(e.Amount > 0 ? "Deposit" : "Withdrawal").Append("\"\t\"")
-              .Append(e.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\"\n");
+              .Append(e.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\"\t\"")
+              .Append(Clean(e.Guild)).Append("\"\n");
         }
         return sb.ToString();
     }
@@ -246,7 +248,7 @@ public sealed class SmoggFolder
             if (!DateTime.TryParseExact(cols[0], "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var when)) continue;
             if (!long.TryParse(cols[3], System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var amount)) continue;
-            result.Add(new SiphonedEntry(when.Ticks, cols[1], amount));
+            result.Add(new SiphonedEntry(when.Ticks, cols[1], amount, cols.Length > 4 ? cols[4] : string.Empty));
         }
         return result;
     }
