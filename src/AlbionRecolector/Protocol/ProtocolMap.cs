@@ -41,8 +41,14 @@ public sealed class ProtocolMap
         byte operationCodeParam,
         string? syncedWithSa,
         IReadOnlyDictionary<string, int> constants,
-        string serverRegion)
+        string serverRegion,
+        IReadOnlySet<short> dumpEvents,
+        IReadOnlySet<short> dumpOperations,
+        int dumpMinTextList)
     {
+        DumpEventCodes = dumpEvents;
+        DumpOperationCodes = dumpOperations;
+        DumpMinTextList = dumpMinTextList;
         _events = events;
         _operations = operations;
         _eventsByCode = events.Values.GroupBy(e => e.Code).ToDictionary(g => g.Key, g => g.First());
@@ -54,6 +60,15 @@ public sealed class ProtocolMap
         Constants = constants;
         ServerRegion = serverRegion;
     }
+
+    /// <summary>Códigos de eventos que se vuelcan con --volcar-guild (sección "volcado_guild").</summary>
+    public IReadOnlySet<short> DumpEventCodes { get; }
+
+    /// <summary>Códigos de operaciones (pedido y respuesta) que se vuelcan con --volcar-guild.</summary>
+    public IReadOnlySet<short> DumpOperationCodes { get; }
+
+    /// <summary>Desde cuántos textos una lista se considera "larga" (posible lista de miembros) para el volcado.</summary>
+    public int DumpMinTextList { get; }
 
     /// <summary>Servidor de Albion (West, East, Europe). Va en cada línea de loot.</summary>
     public string ServerRegion { get; }
@@ -119,8 +134,16 @@ public sealed class ProtocolMap
             root.TryGetProperty("constantes", out var cs)
                 ? cs.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.GetInt32())
                 : new Dictionary<string, int>(),
-            root.TryGetProperty("servidor", out var sv) && sv.TryGetProperty("region", out var rg) && rg.GetString() is { Length: > 0 } region ? region : "West");
+            root.TryGetProperty("servidor", out var sv) && sv.TryGetProperty("region", out var rg) && rg.GetString() is { Length: > 0 } region ? region : "West",
+            DumpCodes(root, "eventos"),
+            DumpCodes(root, "operaciones"),
+            root.TryGetProperty("volcado_guild", out var vg) && vg.TryGetProperty("lista_textos_minima", out var mn) ? mn.GetInt32() : 10);
     }
+
+    private static HashSet<short> DumpCodes(JsonElement root, string section) =>
+        root.TryGetProperty("volcado_guild", out var vg) && vg.TryGetProperty(section, out var arr)
+            ? arr.EnumerateArray().Select(x => (short)x.GetInt32()).ToHashSet()
+            : new HashSet<short>();
 
     private static Dictionary<string, MessageDef> ReadDefs(JsonElement root, string section)
     {
