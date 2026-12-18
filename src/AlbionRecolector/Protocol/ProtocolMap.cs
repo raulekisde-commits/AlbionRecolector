@@ -84,6 +84,15 @@ public sealed class ProtocolMap
 
     public static ProtocolMap Load(string path) => Parse(File.ReadAllText(path));
 
+    /// <summary>La copia de protocol-map.json que viaja adentro del .exe (se usa si no hay una al lado del programa).</summary>
+    public static ProtocolMap LoadEmbedded()
+    {
+        using var stream = typeof(ProtocolMap).Assembly.GetManifestResourceStream("protocol-map.json")
+            ?? throw new InvalidOperationException("El programa no trae protocol-map.json adentro.");
+        using var reader = new StreamReader(stream);
+        return Parse(reader.ReadToEnd());
+    }
+
     public static ProtocolMap Parse(string json)
     {
         using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });

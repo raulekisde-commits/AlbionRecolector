@@ -102,10 +102,22 @@ public class CloudTests
         advance(TimeSpan.FromMinutes(1));
         Assert.Equal(0, await cloud.FlushAsync(default));
 
+        // se volvió a abrir igual: la web ya la tiene, no se repite
         tabA.LastUpdate = T0.AddMinutes(2);
         advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(0, await cloud.FlushAsync(default));
+
+        // cambió el contenido: se manda
+        tabA.LastUpdate = T0.AddMinutes(3);
+        tabA.Items = new() { new SlotItem(300, 8) };
+        advance(TimeSpan.FromMinutes(1));
         Assert.Equal(1, await cloud.FlushAsync(default));
         Assert.Equal("vaults", sink.Pushed[^1].Kind);
+
+        // igual, pero abierta más de una hora después: se manda para refrescar la fecha
+        tabA.LastUpdate = T0.AddMinutes(3) + CloudExporter.VaultRefresh;
+        advance(CloudExporter.VaultRefresh);
+        Assert.Equal(1, await cloud.FlushAsync(default));
     }
 
     [Fact]
@@ -274,5 +286,127 @@ public class CloudTests
             Assert.True(a.Secret.Length >= 32);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    private static VaultTab BigTab(int seed, DateTime at) => new()
+    {
+        Guid = Guid.NewGuid(),
+        Name = $"Tab {seed}",
+        LastUpdate = at,
+        // 128 casilleros llenos, como una pestaña real del cofre (~3 KB); con ítems de muchos dígitos para que pese
+        Items = Enumerable.Range(0, 128).Select(i => new SlotItem(100_000 + seed * 128 + i, 999)).ToList(),
+        EstimatedSilver = 123_456_789
+    };
+
+    [Fact]
+    public async Task Muchas_pestanas_van_en_lotes_chicos_y_llegan_todas()
+    {
+        var (d, cloud, sink, _) = Setup();
+        sink.CanSendVaults = true;
+        // 95 pestañas en 6 lugares (lo que mandaba de una y la web cortaba por más de 600 KB)
+        for (int i = 0; i < 95; i++) d.Vaults.GetOrAddVault((3000 + i % 6).ToString(), "Banco").Tabs.Add(BigTab(i, T0));
+
+        var n = await cloud.FlushAsync(default);
+        Assert.True(n >= 5, $"lotes: {n}");
+        Assert.All(sink.Pushed, p =>
+        {
+            Assert.Equal("vaults", p.Kind);
+            Assert.True(p.Payload.ToJsonString().Length <= CloudExporter.VaultBytesChunk + 10_000);
+            Assert.True(p.Payload["vaults"]!.AsArray().Sum(v => v!["VaultContainer"]!.AsArray().Count) <= CloudExporter.VaultTabsChunk);
+        });
+        var guids = sink.Pushed.SelectMany(p => p.Payload["vaults"]!.AsArray().SelectMany(v => v!["VaultContainer"]!.AsArray()))
+            .Select(t => t!["Guid"]!.GetValue<string>()).ToList();
+        Assert.Equal(95, guids.Distinct().Count());
+        Assert.Equal(95, cloud.LastSummary.Tabs);
+        Assert.All(d.Vaults.Vaults.SelectMany(v => v.Tabs), t => Assert.True(CloudExporter.AlreadySent(t)));
+    }
+
+    [Fact]
+    public async Task Si_fallan_las_pestanas_siguen_la_party_y_los_estimados_y_el_error_se_avisa_una_vez()
+    {
+        var log = new List<string>();
+        var (d, cloud, sink, advance) = Setup(log);
+        sink.CanSendVaults = true;
+        d.Party.OnPartyJoined(new[] { Guid.NewGuid() }, new[] { "Wuju" }, T0);
+        d.Vaults.GetOrAddVault("3007", "Bank").Tabs.Add(BigTab(1, T0));
+        d.Items.SetEstimate("T4_BAG", 1, new Estimate(50_000, T0));
+
+        sink.Script.Enqueue(PushResult.Ok);         // party
+        sink.Script.Enqueue(PushResult.Rejected);   // pestañas
+        Assert.Equal(2, await cloud.FlushAsync(default));
+        Assert.Equal(new[] { "party", "est" }, sink.Pushed.Select(p => p.Kind));
+        Assert.Single(log, l => l.StartsWith("No se pudo mandar"));
+
+        // mismo error otra vez: no se repite en la consola
+        advance(TimeSpan.FromMinutes(6));
+        sink.Script.Enqueue(PushResult.Rejected);
+        Assert.Equal(0, await cloud.FlushAsync(default));
+        Assert.Single(log, l => l.StartsWith("No se pudo mandar"));
+
+        advance(TimeSpan.FromMinutes(6));
+        Assert.Equal(1, await cloud.FlushAsync(default));
+        Assert.Equal("vaults", sink.Pushed[^1].Kind);
+        Assert.Contains(log, l => l.Contains("Se recuperó"));
+    }
+
+    [Fact]
+    public async Task Estimado_con_el_mismo_valor_no_se_repite_hasta_6_horas()
+    {
+        var (d, cloud, sink, advance) = Setup();
+        d.Items.SetEstimate("T4_BAG", 1, new Estimate(50_000, T0));
+        Assert.Equal(1, await cloud.FlushAsync(default));
+
+        advance(TimeSpan.FromMinutes(1));
+        d.Items.SetEstimate("T4_BAG", 1, new Estimate(50_000, T0.AddMinutes(1)));   // mismo valor, visto de nuevo
+        Assert.Equal(0, await cloud.FlushAsync(default));
+
+        advance(CloudExporter.EstimateRefresh);
+        d.Items.SetEstimate("T4_BAG", 1, new Estimate(50_000, T0 + CloudExporter.EstimateRefresh + TimeSpan.FromMinutes(1)));
+        Assert.Equal(1, await cloud.FlushAsync(default));
+        Assert.Equal(2, sink.Pushed.Count);
+    }
+
+    [Fact]
+    public async Task En_la_carpeta_temporal_queda_solo_lo_pendiente_y_al_reabrir_no_se_repite_nada()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "smogg-test-" + Guid.NewGuid());
+        try
+        {
+            var (d, cloud, sink, advance) = Setup();
+            sink.CanSendVaults = true;
+            var folder = new Export.SmoggFolder(dir);
+            var exporter = new Export.SmoggExporter(d, folder, _ => { }) { SkipSentTab = CloudExporter.AlreadySent };
+            var vault = d.Vaults.GetOrAddVault("3007", "Bank");
+            vault.Tabs.Add(BigTab(1, T0));
+            vault.Tabs.Add(BigTab(2, T0));
+            d.Items.SetEstimate("T4_BAG", 1, new Estimate(50_000, T0));
+            d.Vaults.Changed = true;
+
+            exporter.Flush();
+            Assert.Contains("Tab 1", File.ReadAllText(Path.Combine(dir, Export.SmoggFolder.VaultsFile)));
+
+            Assert.Equal(2, await cloud.FlushAsync(default));      // pestañas + estimados
+            exporter.Flush();
+            var vaultsJson = File.ReadAllText(Path.Combine(dir, Export.SmoggFolder.VaultsFile));
+            Assert.DoesNotContain("Tab ", vaultsJson);           // lo enviado se borró del disco
+            Assert.Contains("\"SV\":50000", File.ReadAllText(Path.Combine(dir, Export.SmoggFolder.EstimatesFile)));
+
+            // se cierra y se vuelve a abrir el programa: no hay nada para mandar
+            var (d2, cloud2, sink2, _) = Setup();
+            sink2.CanSendVaults = true;
+            folder.LoadInto(d2.Items, d2.Vaults, _ => { });
+            Assert.Equal(0, await cloud2.FlushAsync(default));
+            Assert.Empty(sink2.Pushed);
+        }
+        finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Los_codigos_vienen_adentro_del_programa()
+    {
+        var embedded = ProtocolMap.LoadEmbedded();
+        var file = ProtocolMap.Load(FindRepoFile("protocol-map.json"));
+        Assert.Equal(file.UdpPorts, embedded.UdpPorts);
+        Assert.Equal(file.SyncedWithSa, embedded.SyncedWithSa);
     }
 }

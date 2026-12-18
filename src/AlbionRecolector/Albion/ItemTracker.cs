@@ -29,6 +29,19 @@ public sealed class ItemTracker
 
     public IReadOnlyDictionary<string, Dictionary<int, Estimate>> Estimates => _estimates;
 
+    private readonly Dictionary<string, Dictionary<int, Estimate>> _sent = new(StringComparer.Ordinal);
+
+    /// <summary>El estimado de ese ítem y calidad que ya aceptó la web (null = nunca se mandó).</summary>
+    public Estimate? SentEstimate(string uniqueName, int quality) =>
+        _sent.TryGetValue(uniqueName, out var byQ) && byQ.TryGetValue(quality, out var e) ? e : null;
+
+    /// <summary>Anota que la web ya tiene este estimado (para no volver a mandarlo).</summary>
+    public void MarkSent(string uniqueName, int quality, Estimate value)
+    {
+        if (!_sent.TryGetValue(uniqueName, out var byQ)) _sent[uniqueName] = byQ = new Dictionary<int, Estimate>();
+        byQ[quality] = value;
+    }
+
     /// <summary>packetQuality: 1..5 como llega en el paquete (0 o null = sin calidad).</summary>
     public void OnNewItem(long objectId, int itemIndex, int quantity, long estimatedInternal, int? packetQuality, DateTime nowUtc)
     {

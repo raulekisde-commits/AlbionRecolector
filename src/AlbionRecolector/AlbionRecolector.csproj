@@ -10,6 +10,9 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>AlbionRecolector</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- al publicar como un solo .exe: comprimido y sin .pdb suelto -->
+    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,8 +20,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- los códigos que cambian con los parches viajan al lado del .exe -->
-    <None Include="..\..\protocol-map.json" Link="protocol-map.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- los códigos que cambian con los parches viajan adentro del .exe; un protocol-map.json al lado del .exe tiene prioridad -->
+    <EmbeddedResource Include="..\..\protocol-map.json" LogicalName="protocol-map.json" />
   </ItemGroup>
 
   <ItemGroup>
