@@ -11,7 +11,7 @@ se manda lo que falte. Con `--carpeta %USERPROFILE%\Smogg-SA` se guarda todo com
 | Archivo | Qué tiene | Dónde lo usa la web |
 |---|---|---|
 | `Party.json` | La party y el equipo que se le vio a cada uno (arma, offhand, casco, pechera, botas, capa, montura) | CTA → **Cargar party del juego** (`cta.js`) |
-| `EstimatedMarketValues.json` | El "Estimated Market Value" que manda el servidor con cada ítem, por calidad | Cargar logs → Importar de StatisticsAnalysis → Automático (`sa-import.js`, `sa-watch.js`) |
+| `EstimatedMarketValues.json` | El "Estimated Market Value" que manda el servidor con cada ítem, por calidad | Pestañas y recolector → Importar de StatisticsAnalysis → Automático (`sa-import.js`, `sa-watch.js`) |
 | `Vaults.json` | Las pestañas del banco y del cofre de la guild, con lo que había en cada casillero al abrirla | Igual que el anterior: se compara con el stock de la pestaña de la web del mismo nombre |
 
 ## Diferencias con Smogg SA
@@ -54,7 +54,7 @@ Además de guardar en la carpeta, el programa puede mandar datos a la web Smogg 
 | **Restringido** | Pestañas del banco / cofre de la guild | Solo quien tenga una clave personal creada por staff en la web |
 
 Cómo se usa:
-1. En la web (Cargar logs → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
+1. En la web (Pestañas y recolector → Recolector en la nube) hay un **enlace público** (`SMGR1.…`, sin nada secreto). Se lo pasa a cualquiera.
    Staff además crea **claves personales** (una por persona, revocables); su enlace manda también las pestañas.
 2. **No hace falta pasar nada para lo público:** el programa trae de fábrica el enlace público (`CloudConfig.DefaultPublicLink`), así que los estimados se mandan solos y la party también, pero solo mientras hay un CTA en curso en la web (desde que cierra la inscripción hasta que termina). Solo se usa `--nube` para cambiarlo, por ejemplo por un enlace con clave personal (pestañas del banco). En la PC, una vez: `AlbionRecolector.exe --nube "SMGR1.…"`. Se guarda en `%APPDATA%\AlbionRecolector\nube.json`; después alcanza con abrirlo.
    `--probar-nube` = manda una prueba y dice si la web la recibió (o por qué no); `--sin-publico` = no manda party ni estimados; `--sin-nube` = esa vez nada a internet; `--nube-quitar` = borra el enlace.

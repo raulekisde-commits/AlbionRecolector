@@ -35,7 +35,7 @@ public static class Program
         incluidos los virtuales). Si a los 20 segundos de entrar al juego no llega nada, el programa avisa.
 
         Envío directo a la web Smogg por internet (además de guardar en la carpeta):
-          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Cargar logs → Recolector en la nube),
+          AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Pestañas y recolector → Recolector en la nube),
                                               por ejemplo el de clave personal para mandar también las pestañas del banco.
                                               Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
           AlbionRecolector --login            abre la web, entrás con Discord, tocás «Vincular recolector» y listo: guarda tu clave
@@ -138,7 +138,7 @@ public static class Program
         CtaSync? cta = null;
         if (cloudCfg == null && !opts.NoCloud)
         {
-            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Cargar logs → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
+            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Pestañas y recolector → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
         }
         if (cloudCfg != null)
         {

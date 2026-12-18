@@ -134,7 +134,7 @@ public sealed class CloudExporter
                         break;
                     case PushResult.Fatal:
                         Disabled = true;
-                        _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Cargar logs → Recolector en la nube) y abrí el programa con --nube.");
+                        _log($"La web Smogg rechazó este envío ({_sink.LastError}). Se deja de mandar. Pedí el enlace actual en la web (Pestañas y recolector → Recolector en la nube) y abrí el programa con --nube.");
                         return sent;
                     default:
                         failedKinds.Add(b.Kind);

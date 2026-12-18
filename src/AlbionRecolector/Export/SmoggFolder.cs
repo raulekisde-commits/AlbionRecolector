@@ -6,7 +6,7 @@ namespace AlbionRecolector.Export;
 
 /// <summary>
 /// Escribe los mismos archivos que la copia Smogg SA en %USERPROFILE%\Smogg-SA, que es la carpeta que conecta
-/// la web Smogg (Cargar logs → Importar de StatisticsAnalysis → Automático, y CTA → Cargar party del juego):
+/// la web Smogg (Pestañas y recolector → Importar de StatisticsAnalysis → Automático, y CTA → Cargar party del juego):
 ///  - Vaults.json                 pestañas del banco / cofre de la guild (formato de StatisticsAnalysis)
 ///  - EstimatedMarketValues.json  estimados del juego por ítem y calidad (formato de StatisticsAnalysis)
 ///  - Party.json                  la party y el equipo de cada uno (formato del botón "Capturar party para Smogg")
