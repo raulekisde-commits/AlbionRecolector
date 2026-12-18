@@ -14,7 +14,7 @@ public class GuildDumpTests
           "parametro_codigo_operacion": 253,
           "eventos": { "NewCharacter": { "codigo": 29, "params": { "nombre": 1 } } },
           "operaciones": {},
-          "volcado_guild": { "eventos": [106], "operaciones": [309], "lista_textos_minima": 3 }
+          "volcado_guild": { "eventos": [104, 106], "operaciones": [309], "lista_textos_minima": 3, "aprender_de": [104], "primeras_operaciones": 2 }
         }
         """;
 
@@ -72,5 +72,39 @@ public class GuildDumpTests
         Assert.Equal(3, dump.Count);
         Assert.Contains("[menciona a un miembro]", lines[1]);
         Assert.Contains("guid " + g, lines[2]);
+    }
+
+    [Fact]
+    public void Aprende_de_los_avisos_de_miembro_y_busca_dentro_de_diccionarios()
+    {
+        var (dump, lines) = New();
+        var g = Guid.NewGuid();
+        dump.OnMessage(Ev(104, (0, g.ToByteArray()), (1, "MikazukiArg"), (2, true)));
+        dump.OnMessage(Ev(900, (3, new Dictionary<object, object?> { [1] = new object[] { "MikazukiArg", 5 } })));
+        dump.OnMessage(Ev(901, (3, new Dictionary<object, object?> { [1] = "Otro" })));
+        Assert.Equal(2, dump.Count);
+        Assert.Contains("Evento 900 [menciona a un miembro]", lines[1]);
+    }
+
+    [Fact]
+    public void Una_lista_de_diccionarios_con_nombres_cuenta_como_lista_larga()
+    {
+        var (dump, lines) = New();
+        var rows = new[] { "A", "B", "C" }.Select(n => new Dictionary<object, object?> { ["n"] = n }).ToArray();
+        dump.OnMessage(Ev(902, (1, rows)));
+        Assert.Contains("Evento 902 [lista larga]", Assert.Single(lines));
+    }
+
+    [Fact]
+    public void Vuelca_las_primeras_veces_de_cada_pedido_y_respuesta_desconocidos()
+    {
+        var (dump, lines) = New();
+        PhotonMessage Op(PhotonMessageKind k, short code) => new(k, 1, 0, new Dictionary<byte, object?> { [253] = code, [0] = 7 });
+        for (int i = 0; i < 5; i++) dump.OnMessage(Op(PhotonMessageKind.Request, 21));
+        dump.OnMessage(Op(PhotonMessageKind.Response, 21));
+        dump.OnMessage(Op(PhotonMessageKind.Event, 21));
+        Assert.Equal(3, dump.Count);
+        Assert.Contains("Pedido 21 [operación 1/2]", lines[0]);
+        Assert.Contains("Respuesta 21 [operación 1/2]", lines[2]);
     }
 }

@@ -28,6 +28,7 @@ public sealed class GuildDump
     private readonly Func<DateTime> _clock;
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private readonly HashSet<Guid> _guids = new();
+    private readonly Dictionary<int, int> _opSeen = new();
 
     public GuildDump(ProtocolMap map, Action<string> write, Func<DateTime>? clock = null)
     {
@@ -60,11 +61,30 @@ public sealed class GuildDump
         {
             reason = "menciona a un miembro";
         }
+
+        // pedidos y respuestas: las primeras veces de cada código (tocar G es un pedido del cliente y la lista
+        // vuelve en la respuesta, como los logs del cofre)
+        if (reason == null && m.Kind != PhotonMessageKind.Event && code is short oc && !IsKnownCode(m.Kind, oc))
+        {
+            var key = ((int)m.Kind << 16) | (ushort)oc;
+            var seen = _opSeen.GetValueOrDefault(key);
+            if (seen < _map.DumpFirstOperations)
+            {
+                _opSeen[key] = seen + 1;
+                reason = "operación " + (seen + 1) + "/" + _map.DumpFirstOperations;
+            }
+        }
         if (reason == null) return;
 
-        // se aprende de las listas largas para reconocer después los avisos sueltos de cada miembro
-        foreach (var list in longLists) foreach (var s in Strings(list)) if (s.Length > 0) _names.Add(s);
-        if (longLists.Count > 0)
+        // se aprende de las listas largas y de los avisos de un miembro (GuildPlayerUpdated) para reconocer
+        // después cualquier otro mensaje que los nombre, venga en el formato que venga
+        foreach (var list in longLists) foreach (var s in Strings(list, 0)) if (s.Length > 0) _names.Add(s);
+        bool learnFromMember = m.Kind == PhotonMessageKind.Event && code is short lc && _map.DumpLearnEventCodes.Contains(lc);
+        if (learnFromMember)
+        {
+            foreach (var v in m.Parameters.Values) if (v is string s && s.Length > 0) _names.Add(s);
+        }
+        if (longLists.Count > 0 || learnFromMember)
         {
             foreach (var v in m.Parameters.Values) foreach (var g in Guids(v)) _guids.Add(g);
         }
@@ -100,10 +120,29 @@ public sealed class GuildDump
         _ => _map.OperationByCode(c) != null
     };
 
-    private bool IsLongTextList(object? v) => v is not string && v is IEnumerable e && Strings(e).Count() >= _map.DumpMinTextList;
+    private bool IsLongTextList(object? v) => v is not string && Strings(v, 0).Take(_map.DumpMinTextList).Count() >= _map.DumpMinTextList;
 
-    private static IEnumerable<string> Strings(object? v) =>
-        v is IEnumerable e and not string ? e.Cast<object?>().OfType<string>() : Enumerable.Empty<string>();
+    /// <summary>Todos los textos dentro de un valor (listas, diccionarios y listas de diccionarios, hasta 4 niveles).</summary>
+    private static IEnumerable<string> Strings(object? v, int depth)
+    {
+        if (depth > 4) yield break;
+        switch (v)
+        {
+            case string str:
+                if (depth > 0) yield return str;   // un texto suelto como parámetro no es una lista
+                break;
+            case IDictionary d:
+                foreach (DictionaryEntry de in d)
+                {
+                    foreach (var s in Strings(de.Key, depth + 1)) yield return s;
+                    foreach (var s in Strings(de.Value, depth + 1)) yield return s;
+                }
+                break;
+            case IEnumerable e and not string and not byte[]:
+                foreach (var x in e) foreach (var s in Strings(x, depth + 1)) yield return s;
+                break;
+        }
+    }
 
     private static IEnumerable<Guid> Guids(object? v)
     {
@@ -122,7 +161,7 @@ public sealed class GuildDump
         foreach (var v in values)
         {
             if (v is string s && _names.Contains(s)) return true;
-            if (Strings(v).Any(_names.Contains)) return true;
+            if (Strings(v, 0).Any(_names.Contains)) return true;
             if (_guids.Count > 0 && Guids(v).Any(_guids.Contains)) return true;
         }
         return false;
