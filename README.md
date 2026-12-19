@@ -11,7 +11,6 @@ protocol-map.json         Todo lo que cambia con los parches: códigos, parámet
 docs/                     Notas del protocolo y bitácora de parches
 scripts/clone-upstream.*  Clona los repos de referencia en upstream/ (no se versiona)
 src/AlbionRecolector/     Código de la app (C# / .NET 8, captura con Npcap vía SharpPcap)
-src/VincularRecolector/   VincularRecolector.exe: vincula con Discord con doble clic (igual que --login)
 tests/                    Pruebas (dotnet test) y paquetes grabados en tests/captures/
 ```
 
@@ -21,16 +20,17 @@ Los manda a la web Smogg por internet y guarda en una carpeta temporal (`%TEMP%\
 la web todavía no recibió. Con `--carpeta %USERPROFILE%\Smogg-SA` guarda todo como antes (mismo formato que la copia
 Smogg SA, para subirlo a mano). Detalle en [`docs/smogg.md`](docs/smogg.md).
 
-El Release arma un solo `AlbionRecolector.exe` (no necesita .NET; sí Npcap). `protocol-map.json` va adentro del .exe;
-si se pone uno al lado del programa, se usa ese.
+El Release arma un solo `AlbionRecolector.exe` (no necesita .NET ni otro archivo; sí Npcap): se abre con doble clic.
+La ventana se llama «Recolector de Smogg». La primera vez abre sola la web para vincular con Discord, y con el programa
+abierto la tecla **L** vuelve a vincular (lo mismo que `--login`). `protocol-map.json` va adentro del .exe; si se pone uno
+al lado del programa, se usa ese.
 
 ## Compilar y probar
 ```
 dotnet test
 dotnet run --project src/AlbionRecolector -- --ayuda
 ```
-Los `.exe` para Windows los arma GitHub Actions (workflow `build`) y salen en el mismo zip:
-`AlbionRecolector.exe` (el recolector) y `VincularRecolector.exe` (doble clic, abre la web, entrás con Discord y listo; no hace falta el cmd).
+El `.exe` para Windows lo arma GitHub Actions (workflow `build`; el workflow `release` lo adjunta solo, sin zip, al Release).
 
 ## Reglas
 Solo lectura pasiva de tráfico: nunca modificar ni inyectar paquetes. Ver `CLAUDE.md`.
