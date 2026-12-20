@@ -10,12 +10,18 @@ namespace AlbionRecolector;
 public static class Program
 {
     private const string Help = """
-        AlbionRecolector: lee de forma pasiva el tráfico de Albion Online y guarda para la web Smogg
+        Recolector de Smogg (AlbionRecolector): lee de forma pasiva el tráfico de Albion Online y guarda para la web Smogg
         la party, los estimados de los ítems y las pestañas del banco / cofre de la guild.
         Además guarda, solo en la carpeta (no se manda a internet), el log de energía sifonada
         de la guild en EnergiaSifonada.txt: se llena al abrir en el juego el log de la cuenta de la guild.
 
-        Uso:
+        Lo normal es abrirlo con doble clic: no hace falta ningún otro archivo ni el cmd.
+        La primera vez se abre solo la web para vincularlo con tu Discord. Con el programa abierto:
+          L         vincular (o volver a vincular) con Discord
+          A         mostrar las teclas
+          Ctrl+C    salir (manda y guarda lo último)
+
+        Opciones para usarlo desde el cmd:
           AlbionRecolector                    escucha todos los adaptadores de red
           AlbionRecolector --adaptadores      lista los adaptadores
           AlbionRecolector --adaptador N      escucha solo el adaptador N
@@ -38,23 +44,57 @@ public static class Program
           AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Pestañas y recolector → Recolector en la nube),
                                               por ejemplo el de clave personal para mandar también las pestañas del banco.
                                               Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
-          AlbionRecolector --login            abre la web, entrás con Discord, tocás «Vincular recolector» y listo: guarda tu clave
-                                              solo (con la clave personal si tu cuenta es de staff; si no, el enlace público).
-                                              No hace falta copiar nada a mano. Usá --web URL si la web está en otra dirección.
+          AlbionRecolector --login            lo mismo que la tecla L: abre la web, entrás con Discord, tocás «Vincular recolector» y
+                                              listo: guarda tu clave solo (con la clave personal si tu cuenta es de staff; si no, el
+                                              enlace público). Usá --web URL si la web está en otra dirección.
           AlbionRecolector --sin-publico      no manda party ni estimados (con clave personal sigue mandando las pestañas)
           AlbionRecolector --probar-nube      manda una prueba a la web y dice si funciona (o por qué no)
           AlbionRecolector --sin-nube         esta vez no manda nada a internet
           AlbionRecolector --nube-quitar      borra el enlace guardado (vuelve al público de fábrica)
 
-        Necesita Npcap (https://npcap.com) instalado. Ctrl+C para salir.
+        Necesita Npcap (https://npcap.com) instalado.
         """;
 
     public static async Task<int> Main(string[] args)
     {
-        var opts = Options.Parse(args);
+        ConsoleUi.Setup();
+        int code;
+        try { code = await RunAsync(args); }
+        catch (Exception e) when (e is DllNotFoundException || e.InnerException is DllNotFoundException)
+        {
+            // sin Npcap no está wpcap.dll: es lo único que el .exe no puede traer adentro
+            ConsoleUi.Log("Error", "Falta Npcap. Instalalo desde https://npcap.com (dejá marcada la opción «WinPcap API-compatible Mode») y volvé a abrir el programa.", ConsoleUi.Kind.Error);
+            code = 1;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            ConsoleUi.Log("Error", $"El programa se cerró por un error inesperado: {e.Message}", ConsoleUi.Kind.Error);
+            code = 1;
+        }
+        // abierto con doble clic: si terminó con un error, que se pueda leer antes de que se cierre la ventana
+        if (code != 0) ConsoleUi.PauseIfOwnWindow();
+        return code;
+    }
+
+    private static async Task<int> RunAsync(string[] args)
+    {
+        Options opts;
+        try { opts = Options.Parse(args); }
+        catch (Exception e) when (e is ArgumentException or FormatException) { Console.WriteLine(e.Message); Console.WriteLine(Help); return 1; }
         if (opts.ShowHelp) { Console.WriteLine(Help); return 0; }
-        void Log(string m) => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
-        void Detail(string m) { if (opts.Verbose) Log(m); }
+
+        // cada mensaje con hora, etiqueta y color; los de las otras clases llegan como Action<string>
+        Action<string> Tagged(string tag) => m => ConsoleUi.Log(tag, m, ConsoleUi.Guess(m));
+        var Log = Tagged("");
+        var gameLog = Tagged("Juego");
+        var webLog = Tagged("Web");
+        var loginLog = Tagged("Login");
+        void Detail(string m) { if (opts.Verbose) ConsoleUi.Log("", m); }
+        void CtaLog(string m)
+        {
+            if (m == CtaSync.CtaStartedMessage || m == CtaSync.CtaEndedMessage) ConsoleUi.Highlight("CTA", m, ConsoleUi.Kind.Cta);
+            else ConsoleUi.Log("CTA", m, ConsoleUi.Guess(m) is ConsoleUi.Kind.Info ? ConsoleUi.Kind.Cta : ConsoleUi.Guess(m));
+        }
 
         if (opts.ListDevices)
         {
@@ -63,18 +103,28 @@ public static class Program
             return 0;
         }
 
+        if (!LoginFlow.IsValidWebUrl(opts.WebUrl ?? LoginFlow.DefaultWebUrl, out var web)) { Log("La dirección de la web tiene que ser https://…"); return 1; }
+
+        // vincular con Discord: abre la web, la persona entra con Discord y toca «Vincular recolector»; el enlace queda guardado
+        async Task<CloudConfig?> LinkWithDiscord(CancellationToken ct)
+        {
+            var linked = await LoginFlow.RunAsync(web, loginLog, LoginFlow.OpenBrowser, TimeSpan.FromMinutes(5), ct);
+            if (linked == null) return null;
+            linked.Save(CloudConfig.DefaultPath);
+            loginLog(linked.HasKey
+                ? "Vinculado con tu Discord: además de party y estimados, se mandan las pestañas del banco."
+                : "Vinculado con tu Discord: tu cuenta no está autorizada para las pestañas, así que se manda party y estimados.");
+            return linked;
+        }
+
+        ConsoleUi.Banner(Version);
+
         if (opts.Login)
         {
-            if (!LoginFlow.IsValidWebUrl(opts.WebUrl ?? LoginFlow.DefaultWebUrl, out var web)) { Log("La dirección de la web tiene que ser https://…"); return 1; }
             using var cancel = new CancellationTokenSource();
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
-            var linked = await LoginFlow.RunAsync(web, Log, LoginFlow.OpenBrowser, TimeSpan.FromMinutes(5), cancel.Token);
-            if (linked == null) return 1;
-            linked.Save(CloudConfig.DefaultPath);
-            Log(linked.HasKey
-                ? "Vinculado con tu cuenta: además de party y estimados, se mandan las pestañas del banco. Guardado en " + CloudConfig.DefaultPath
-                : "Vinculado: tu cuenta no está autorizada para las pestañas, así que se manda party y estimados. Guardado en " + CloudConfig.DefaultPath);
-            Log("Ya podés abrir AlbionRecolector normalmente.");
+            if (await LinkWithDiscord(cancel.Token) == null) return 1;
+            Log("Ya podés abrir el Recolector de Smogg normalmente.");
             return 0;
         }
 
@@ -83,7 +133,7 @@ public static class Program
         var map = mapPath != null ? ProtocolMap.Load(mapPath) : ProtocolMap.LoadEmbedded();
         Detail($"Códigos de {mapPath ?? "protocol-map.json incluido en el programa"} (StatisticsAnalysis {map.SyncedWithSa?[..7] ?? "?"}).");
 
-        var game = await GameData.LoadAsync(Log);
+        var game = await GameData.LoadAsync(gameLog);
         var items = new ItemTracker(game);
         var vaults = new VaultTracker(game, items);
         var party = new PartyTracker(game);
@@ -95,7 +145,7 @@ public static class Program
         {
             int count = tab.Items.Count(i => i.Quantity > 0);
             var value = tab.EstimatedSilver is long s ? $", valor estimado {s:N0} de plata" : string.Empty;
-            Log($"Pestaña \"{tab.Name}\" ({vault.Location}): {count} casilleros con ítems{value}.");
+            gameLog($"Pestaña \"{tab.Name}\" ({vault.Location}): {count} casilleros con ítems{value}.");
         };
 
         var useTemp = opts.Folder == null;
@@ -131,46 +181,52 @@ public static class Program
         }
         else if (!opts.NoCloud)
         {
-            // prioridad: --nube (acá arriba) > enlace guardado antes con --nube > enlace público de fábrica
+            // prioridad: --nube (acá arriba) > enlace guardado antes (--nube o vinculado con Discord) > enlace público de fábrica
             cloudCfg = CloudConfig.Load(CloudConfig.DefaultPath) ?? CloudConfig.FromLink(CloudConfig.DefaultPublicLink, out _);
         }
-        CloudExporter? cloud = null;
-        CtaSync? cta = null;
         if (cloudCfg == null && !opts.NoCloud)
         {
-            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Copiá el enlace público de la web (Pestañas y recolector → Recolector en la nube) y abrí el programa una vez con:  AlbionRecolector.exe --nube \"SMGR1.…\"");
+            Log("SIN ENLACE DE LA WEB: no se manda nada a internet (solo se guarda en la carpeta). Tocá L en esta ventana para vincular con Discord.");
         }
+
+        var exporter = new SmoggExporter(dispatcher, folder, gameLog);
+        CloudExporter? cloud = null;
+        CtaSync? cta = null;
+        var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
+
+        // arma (o vuelve a armar, después de vincular con Discord) el envío a la web
+        void StartCloud(CloudConfig cfg)
+        {
+            var sender = new CloudSender(cfg, install);
+            cta = !opts.NoPublic && opts.PcapFile == null ? new CtaSync(dispatcher, new CtaApi(cfg, install, sender), CtaLog) : null;
+            var ctaNow = cta;
+            // la party solo se manda con un CTA en curso en la web (inscripción cerrada y sin terminar)
+            cloud = new CloudExporter(dispatcher, sender, webLog, detail: Detail)
+            {
+                SendPublic = !opts.NoPublic,
+                PartyWhen = ctaNow == null ? () => false : () => ctaNow.Running
+            };
+            // en la carpeta temporal se borran las pestañas que la web ya tiene (si se mandan); con --carpeta se guarda todo
+            exporter.SkipSentTab = useTemp && cfg.HasKey ? CloudExporter.AlreadySent : null;
+            var who = cfg.HasKey ? "vinculado con clave personal: party, estimados y pestañas del banco / cofre"
+                : opts.NoPublic ? "sin party ni estimados (--sin-publico)"
+                : "party (solo durante un CTA) y estimados; sin clave personal no se mandan las pestañas";
+            webLog($"Web Smogg ({new Uri(cfg.Url).Host}): {who}. Solo se manda lo que la web no tiene.");
+        }
+
         if (cloudCfg != null)
         {
-            var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
-            var sender = new CloudSender(cloudCfg, install);
             if (opts.ProbeCloud)
             {
+                var sender = new CloudSender(cloudCfg, install);
                 var r = await sender.PushAsync("est", new System.Text.Json.Nodes.JsonObject { ["items"] = new System.Text.Json.Nodes.JsonObject() }, CancellationToken.None);
                 Log(r == PushResult.Ok
                     ? "Prueba OK: la web recibió el envío. Si la party no aparece, entrá a una party en el juego con el programa abierto."
                     : $"Prueba FALLÓ ({r}): {sender.LastError}");
                 return r == PushResult.Ok ? 0 : 1;
             }
-            if (!opts.NoPublic && opts.PcapFile == null) cta = new CtaSync(dispatcher, new CtaApi(cloudCfg, install, sender), Log);
-            var ctaNow = cta;
-            // la party solo se manda con un CTA en curso en la web (inscripción cerrada y sin terminar)
-            cloud = new CloudExporter(dispatcher, sender, Log, detail: Detail)
-            {
-                SendPublic = !opts.NoPublic,
-                PartyWhen = ctaNow == null ? () => false : () => ctaNow.Running
-            };
-            var host = new Uri(cloudCfg.Url).Host;
-            var pub = opts.NoPublic ? "no se manda party ni estimados (--sin-publico)" : "se mandan los estimados de ítems y, solo durante un CTA en curso, la party (los ve la guild; no llevan tu cuenta)";
-            var vaultsMsg = cloudCfg.HasKey ? "con tu clave personal también las pestañas del banco / cofre" : "sin clave personal no se mandan las pestañas del banco / cofre";
-            Log($"Web Smogg ({host}): {pub}; {vaultsMsg}. Solo se manda lo que la web no tiene.");
-            if (cta != null) Log("Con un CTA en curso en la web (inscripción cerrada y sin terminar) se manda la party, el loot y quién de la guild está conectado. Fuera del CTA no se manda la party.");
+            StartCloud(cloudCfg);
         }
-
-        // en la carpeta temporal se borran las pestañas que la web ya tiene (si se mandan); con --carpeta se guarda todo
-        var prune = useTemp && cloud != null && cloudCfg!.HasKey && !opts.NoCloud;
-        var exporter = new SmoggExporter(dispatcher, folder, Log) { SkipSentTab = prune ? CloudExporter.AlreadySent : null };
-
 
         GuildDump? guildDump = null;
         StreamWriter? dumpFile = null;
@@ -203,8 +259,8 @@ public static class Program
         if (opts.PcapFile != null)
         {
             capture.ReadFile(opts.PcapFile);
-            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
-            if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromMinutes(2));
+            ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, gameLog, Detail);
+            if (cloud != null) await FlushCloud(cloud, webLog, Detail, TimeSpan.FromMinutes(2));
             Log($"Loot leído: {loot.Count} líneas.");
             if (guildDump != null) Log($"Volcado de guild: {guildDump.Count} mensajes.");
             Log($"Listo. Errores de lectura: {parser.Errors}.");
@@ -218,27 +274,74 @@ public static class Program
             return 1;
         }
         Detail($"Guardando en {folder.Folder}. Filtro: {capture.Filter}.");
-        Log($"Escuchando {opened} adaptador{(opened == 1 ? "" : "es")} de red. Abrí el juego; Ctrl+C para salir.");
+        gameLog($"Escuchando {opened} adaptador{(opened == 1 ? "" : "es")} de red. Abrí el juego.");
         if (opts.Diagnostic) Log("Modo diagnóstico: cada 10 s se muestran los puertos UDP más activos por adaptador.");
 
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+
+        // teclas en la ventana: L vincula con Discord sin cerrar el programa ni abrir otro archivo
+        var interactive = !Console.IsInputRedirected;
+        CloudConfig? justLinked = null;
+        Task? linking = null;
+        void StartLinking()
+        {
+            if (linking is { IsCompleted: false }) { loginLog("Ya se está vinculando: terminá en el navegador."); return; }
+            linking = Task.Run(async () =>
+            {
+                var cfg = await LinkWithDiscord(stop.Token);
+                if (cfg != null) Volatile.Write(ref justLinked, cfg);
+            });
+        }
+        void ShowKeys()
+        {
+            ConsoleUi.Log("Teclas", "L = vincular con Discord   ·   A = ayuda   ·   Ctrl+C = salir", ConsoleUi.Kind.Key);
+        }
+        if (interactive)
+        {
+            ShowKeys();
+            _ = Task.Run(async () =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    try
+                    {
+                        if (!Console.KeyAvailable) { await Task.Delay(150, stop.Token); continue; }
+                        switch (char.ToUpperInvariant(Console.ReadKey(true).KeyChar))
+                        {
+                            case 'L': StartLinking(); break;
+                            case 'A': case 'H': case '?': ShowKeys(); break;
+                        }
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (InvalidOperationException) { break; }   // sin consola de verdad: no hay teclas
+                }
+            });
+            // primera vez (nunca se vinculó ni se guardó un enlace): se abre solo el login con Discord
+            if (!opts.NoCloud && opts.CloudLink == null && !File.Exists(CloudConfig.DefaultPath))
+            {
+                loginLog("Todavía no vinculaste el recolector con tu Discord: se abre la web para hacerlo (podés seguir jugando mientras).");
+                StartLinking();
+            }
+        }
+
         try
         {
             var started = DateTime.UtcNow;
             var lastDiag = started;
-            bool warned = false, reportedFirst = false;
+            bool warned = false, reportedFirst = false, saidEstimates = false;
             int lastDumpCount = 0, lastGuildList = 0;
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
-                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
+                if (Interlocked.Exchange(ref justLinked, null) is CloudConfig linkedNow && !opts.NoCloud) StartCloud(linkedNow);
+                ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, gameLog, Detail);
                 lock (dispatcher.Sync)
                 {
                     if (dispatcher.Guild.ListVersion != lastGuildList)
                     {
                         lastGuildList = dispatcher.Guild.ListVersion;
-                        Log($"Lista de {dispatcher.Guild.Guild}: {dispatcher.Guild.MemberCount} miembros, {dispatcher.Guild.OnlineCount} conectados.");
+                        gameLog($"Lista de {dispatcher.Guild.Guild}: {dispatcher.Guild.MemberCount} miembros, {dispatcher.Guild.OnlineCount} conectados.");
                     }
                 }
                 if (guildDump != null && guildDump.Count != lastDumpCount)
@@ -246,20 +349,28 @@ public static class Program
                     lastDumpCount = guildDump.Count;
                     Log($"Volcado de guild: {guildDump.Count} mensajes guardados ({guildDump.KnownNames} nombres reconocidos).");
                 }
-                if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromSeconds(60), stop.Token);
+                if (cloud != null)
+                {
+                    await FlushCloud(cloud, webLog, Detail, TimeSpan.FromSeconds(60), stop.Token);
+                    if (!saidEstimates && cloud.LastSummary.Estimates > 0)
+                    {
+                        saidEstimates = true;
+                        webLog("Precios estimados: se mandan a la web en segundo plano. No se avisa cada envío (se ven con --detalle).");
+                    }
+                }
                 if (cta != null) await cta.TickAsync(stop.Token);
 
                 int total = capture.TotalAlbionPackets;
                 if (total > 0 && !reportedFirst)
                 {
                     reportedFirst = true;
-                    Log("Llegó tráfico de Albion por: " + string.Join("; ",
+                    gameLog("Llegó tráfico de Albion por: " + string.Join("; ",
                         capture.AlbionPacketsByDevice.Select(d => $"{d.Key} ({d.Value} paquetes)")));
                 }
                 if (total == 0 && !warned && DateTime.UtcNow - started > TimeSpan.FromSeconds(20))
                 {
                     warned = true;
-                    Log("Aún no llegó ningún paquete de Albion. Si estás en el juego y usás ExitLag u otra VPN, "
+                    gameLog("Aún no llegó ningún paquete de Albion. Si estás en el juego y usás ExitLag u otra VPN, "
                         + "probá: 1) abrir ExitLag y el juego antes de este programa, 2) cerrar y volver a abrir "
                         + "este programa, 3) correrlo con --diagnostico y mandar lo que muestre.");
                 }
@@ -272,10 +383,14 @@ public static class Program
         }
         catch (OperationCanceledException) { }
 
-        if (cloud != null) await FlushCloud(cloud, Log, Detail, TimeSpan.FromSeconds(10));
-        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, Log, Detail);
+        Log("Cerrando: se manda y se guarda lo último…");
+        if (cloud != null) await FlushCloud(cloud, webLog, Detail, TimeSpan.FromSeconds(10));
+        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, gameLog, Detail);
         return 0;
     }
+
+    private static string Version =>
+        typeof(Program).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
 
     private static async Task FlushCloud(CloudExporter cloud, Action<string> log, Action<string> detail, TimeSpan limit, CancellationToken ct = default)
     {
@@ -285,8 +400,9 @@ public static class Program
         {
             await cloud.FlushAsync(cts.Token);
             var s = cloud.LastSummary;
-            // pestañas y party se avisan siempre; los estimados solos (pasan todo el tiempo), solo con --detalle
-            if (s.Party || s.Tabs > 0) log($"Web ✓ {s}.");
+            // las pestañas se avisan siempre; la party ya la avisan "Party (N)" y el CTA, y los estimados pasan todo el
+            // tiempo: esos dos, solo con --detalle
+            if (s.Tabs > 0) log($"Web ✓ {s.Tabs} pestaña{(s.Tabs == 1 ? "" : "s")} del banco / cofre.");
             else if (s.Any) detail($"Web ✓ {s}.");
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { log("El envío a la web tardó demasiado; se reintenta."); }

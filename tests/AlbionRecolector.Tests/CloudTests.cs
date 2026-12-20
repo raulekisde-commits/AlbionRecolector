@@ -22,11 +22,12 @@ public class CloudTests
         public Queue<PushResult> Script { get; } = new();
         public string LastError { get; private set; } = string.Empty;
         public bool CanSendVaults { get; set; }
+        public string FailText { get; set; } = "HTTP 500";
 
         public Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct)
         {
             var r = Script.Count > 0 ? Script.Dequeue() : PushResult.Ok;
-            LastError = r == PushResult.Ok ? string.Empty : "HTTP 500";
+            LastError = r == PushResult.Ok ? string.Empty : FailText;
             if (r == PushResult.Ok) Pushed.Add((kind, payload.DeepClone()));
             return Task.FromResult(r);
         }
@@ -139,6 +140,33 @@ public class CloudTests
         Assert.Equal(1, await cloud.FlushAsync(default));     // lo mismo que no entró
         Assert.Single(sink.Pushed);
         Assert.Contains(log, l => l.Contains("Se recuperó"));
+    }
+
+    [Fact]
+    public async Task Los_estimados_avisan_el_error_una_sola_vez_aunque_cambie()
+    {
+        var log = new List<string>();
+        var (d, cloud, sink, advance) = Setup(log);
+        for (int i = 0; i < 3; i++)
+        {
+            d.Items.SetEstimate("T4_BAG", 1, new Estimate(5_0000 + i, T0));
+            sink.FailText = "error " + i;            // cada vez un error distinto
+            sink.Script.Enqueue(PushResult.Retry);
+            await cloud.FlushAsync(default);
+            advance(TimeSpan.FromMinutes(10));
+            await cloud.FlushAsync(default);           // se recupera
+            advance(TimeSpan.FromMinutes(1));
+        }
+        Assert.Single(log, l => l.StartsWith("No se pudo mandar"));
+        Assert.Single(log, l => l.StartsWith("Se recuperó"));
+    }
+
+    [Fact]
+    public void El_resumen_de_la_consola_no_repite_los_estimados()
+    {
+        var s = new CloudExporter.Summary(true, 2, 1500);
+        Assert.Equal("la party, 2 pestañas", s.Describe(withEstimates: false));
+        Assert.Equal("la party, 2 pestañas, 1500 estimados", s.ToString());
     }
 
     [Fact]

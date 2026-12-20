@@ -222,6 +222,46 @@ public class LootTests
     }
 
     [Fact]
+    public async Task Avisa_que_arranca_el_log_de_CTA_al_cerrar_la_inscripcion_y_cuando_termina()
+    {
+        var r = new Rig();
+        var api = new FakeApi { Active = new ActiveCta(ActiveCta.Signups, "g1", 7, T0) };
+        var logs = new List<string>();
+        var sync = new CtaSync(r.D, api, logs.Add, () => r.Now);
+
+        await sync.TickAsync(default);
+        Assert.Contains(logs, l => l.Contains("inscripción abierta"));
+        Assert.DoesNotContain(CtaSync.CtaStartedMessage, logs);
+        Assert.False(sync.Running);
+
+        api.Active = api.Active with { Phase = ActiveCta.Running };
+        r.Now = T0.AddMinutes(2);
+        await sync.TickAsync(default);
+        Assert.True(sync.Running);
+        Assert.Single(logs, CtaSync.CtaStartedMessage);
+
+        r.Now = T0.AddMinutes(4);
+        await sync.TickAsync(default);
+        Assert.Single(logs, CtaSync.CtaStartedMessage);     // una sola vez por CTA
+
+        api.Active = api.Active with { Phase = ActiveCta.Ended };
+        r.Now = T0.AddMinutes(6);
+        await sync.TickAsync(default);
+        Assert.Single(logs, CtaSync.CtaEndedMessage);
+        Assert.DoesNotContain(logs, l => l.Contains("registrada"));   // sin ruido al arrancar
+    }
+
+    [Fact]
+    public async Task Abierto_con_el_CTA_en_curso_tambien_avisa_que_arranca_el_log()
+    {
+        var r = new Rig();
+        var api = new FakeApi { Active = new ActiveCta(ActiveCta.Running, "g1", 7, T0) };
+        var logs = new List<string>();
+        await new CtaSync(r.D, api, logs.Add, () => r.Now).TickAsync(default);
+        Assert.Equal(new[] { CtaSync.CtaStartedMessage }, logs);
+    }
+
+    [Fact]
     public async Task Manda_el_loot_cada_12_minutos_y_al_terminar_sin_repetir()
     {
         var r = new Rig();

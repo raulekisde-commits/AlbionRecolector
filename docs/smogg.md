@@ -98,7 +98,11 @@ Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pesta�
 - Pendiente de comprobar en el juego: el código de la operación (159, sale de sumar el corrimiento de +4 que ya tienen las demás operaciones
   del mapa respecto del enum de SA) y que la pestaña de energía siga siendo la 2.
 
-## Vincular con el login de Discord (`--login`)
+## Vincular con el login de Discord (tecla L o `--login`)
+
+Sin abrir el cmd: la primera vez que se abre el .exe (si no existe `nube.json`) se abre sola la web para vincular, y con
+el programa abierto la tecla **L** lo hace de nuevo. Al terminar, el envío a la web se vuelve a armar con el enlace nuevo
+sin cerrar el programa (la captura sigue).
 
 `AlbionRecolector.exe --login` abre la web Smogg con `?vincular=PUERTO&state=CÓDIGO`. La persona entra con Discord y toca «Vincular recolector». La web llama a `recolector_link_login` (migración v23 de smogg-web-stock): si la cuenta es staff crea una clave personal y la entrega; si es miembro sin permiso entrega el enlace público. La entrega es un POST a `http://127.0.0.1:PUERTO/cb` (el programa escucha solo en esa PC, con el código de un solo uso) y se guarda en `%APPDATA%\AlbionRecolector\nube.json`, igual que `--nube`. `--nube ENLACE` con clave manual sigue funcionando. `--web URL` cambia la dirección de la web.
 

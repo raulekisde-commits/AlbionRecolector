@@ -85,11 +85,14 @@ public sealed class CloudExporter
     {
         public bool Any => Party || Tabs > 0 || Estimates > 0;
 
-        public override string ToString() => string.Join(", ", new[]
+        public override string ToString() => Describe(withEstimates: true);
+
+        /// <summary>Sin los estimados: van en segundo plano y la consola no los repite en cada envío.</summary>
+        public string Describe(bool withEstimates) => string.Join(", ", new[]
         {
             Party ? "la party" : null,
             Tabs > 0 ? $"{Tabs} pestaña{(Tabs == 1 ? "" : "s")}" : null,
-            Estimates > 0 ? $"{Estimates} estimado{(Estimates == 1 ? "" : "s")}" : null
+            withEstimates && Estimates > 0 ? $"{Estimates} estimado{(Estimates == 1 ? "" : "s")}" : null
         }.Where(x => x != null));
     }
 
@@ -124,7 +127,7 @@ public sealed class CloudExporter
                         if (b.Kind == "party") party = true;
                         else if (b.Kind == "vaults") tabs += b.Count;
                         else est += b.Count;
-                        if (_failures.GetValueOrDefault(b.Kind) > 0 && _lastError.ContainsKey(b.Kind)) _log("Se recuperó la conexión con la web Smogg.");
+                        if (_failures.GetValueOrDefault(b.Kind) > 0 && _lastError.ContainsKey(b.Kind)) Say(b.Kind, "Se recuperó la conexión con la web Smogg.");
                         _failures[b.Kind] = 0;
                         _lastError.Remove(b.Kind);
                         break;
@@ -146,7 +149,7 @@ public sealed class CloudExporter
                         var msg = $"No se pudo mandar {b.What} a la web ({_sink.LastError}). Reintento en {(int)wait.TotalSeconds} s; no se pierde nada.";
                         // el mismo error una sola vez; los repetidos, solo con --detalle
                         if (_lastError.TryGetValue(b.Kind, out var prev) && prev == _sink.LastError) _detail(msg);
-                        else _log(msg);
+                        else Say(b.Kind, msg);
                         _lastError[b.Kind] = _sink.LastError;
                         break;
                 }
@@ -158,6 +161,18 @@ public sealed class CloudExporter
         }
         return sent;
     }
+
+    /// <summary>
+    /// Los estimados se mandan solos todo el tiempo: su primer aviso (error o recuperación) se muestra y los siguientes
+    /// quedan solo con --detalle, para no llenar la consola. Las pestañas y la party se avisan siempre.
+    /// </summary>
+    private void Say(string kind, string msg)
+    {
+        if (kind == "est" && !_estWarned.Add(msg.StartsWith("Se recuperó", StringComparison.Ordinal) ? "ok" : "error")) _detail(msg);
+        else _log(msg);
+    }
+
+    private readonly HashSet<string> _estWarned = new();
 
     private bool Due(string kind, TimeSpan every, DateTime now) =>
         (!_nextTry.TryGetValue(kind, out var next) || now >= next)

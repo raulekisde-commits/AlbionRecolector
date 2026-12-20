@@ -14,7 +14,7 @@ public sealed class SmoggExporter
     /// Si se da, las pestañas para las que devuelve true (la web ya las tiene) no se escriben en Vaults.json: en la carpeta
     /// temporal queda solo lo pendiente. Sin esto (con --carpeta o sin clave personal) se guardan todas, como antes.
     /// </summary>
-    public Func<VaultTab, bool>? SkipSentTab { get; init; }
+    public Func<VaultTab, bool>? SkipSentTab { get; set; }
 
     public SmoggExporter(AlbionDispatcher dispatcher, SmoggFolder folder, Action<string> log, Func<DateTime>? clock = null)
     {

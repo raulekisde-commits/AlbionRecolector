@@ -16,6 +16,10 @@ public sealed class CtaSync
     private const int PresenceBatch = 400;
     private static readonly TimeSpan LootMargin = TimeSpan.FromMinutes(10);
 
+    /// <summary>Lo que se muestra cuando cierra la inscripción del CTA (Program lo resalta en la consola).</summary>
+    public const string CtaStartedMessage = "Log de CTA activado: arranca el log de party, loot y conectados de la guild.";
+    public const string CtaEndedMessage = "CTA terminado: se manda lo último del loot y se cierra el log de CTA.";
+
     private readonly AlbionDispatcher _d;
     private readonly ISmoggApi _api;
     private readonly Action<string> _log;
@@ -57,7 +61,6 @@ public sealed class CtaSync
             {
                 await _api.RegisterAsync(ct);
                 _registered = true;
-                _log("Instalación registrada en la web Smogg.");
             }
 
             if (now - _lastAsk < AskEvery) return;
@@ -66,7 +69,7 @@ public sealed class CtaSync
             var cta = await _api.ActiveCtaAsync(ct);
             if (!cta.IsActive)
             {
-                if (_run != null) _log("Ya no hay CTA activo en la web.");
+                if (_run != null) _log(_lastPhase == ActiveCta.Running ? "CTA terminado en la web: se cierra el log de CTA." : "Ya no hay CTA activo en la web.");
                 _run = null; _lastPhase = ActiveCta.None; _running = false;
                 return;
             }
@@ -75,10 +78,16 @@ public sealed class CtaSync
                 _run = (cta.GuildId, cta.RunId);
                 _sentUpTo = 0; _finalDone = false; _lastParty = null; _lastLootPush = now;
                 _presenceList = -1; _presenceOff = false;
-                _log($"CTA activo en la web ({cta.Phase}).");
+                _lastPhase = ActiveCta.None;
+                if (cta.Phase == ActiveCta.Signups) _log("Hay un CTA con la inscripción abierta en la web. El log de CTA arranca cuando cierre la inscripción.");
             }
 
             _running = cta.Phase == ActiveCta.Running;
+            if (cta.Phase != _lastPhase)
+            {
+                if (cta.Phase == ActiveCta.Running) _log(CtaStartedMessage);
+                else if (cta.Phase == ActiveCta.Ended && _lastPhase != ActiveCta.None) _log(CtaEndedMessage);
+            }
             if (_running) await SyncPartyAsync(cta, now, ct);
             await SyncLootAsync(cta, now, ct);
             await SyncPresenceAsync(cta, now, ct);

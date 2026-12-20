@@ -19,10 +19,8 @@ jobs:
       - name: Pruebas
         run: dotnet test AlbionRecolector.sln -c Release
 
-      - name: Armar el .exe (no necesita .NET instalado; sí Npcap)
+      - name: Armar el .exe (un solo archivo, se abre con doble clic; no necesita .NET instalado, sí Npcap)
         run: dotnet publish src/AlbionRecolector/AlbionRecolector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
-      - name: Armar VincularRecolector.exe (doble clic, sin cmd; mismo zip)
-        run: dotnet publish src/VincularRecolector/VincularRecolector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
 
       - uses: actions/upload-artifact@v4
         with:

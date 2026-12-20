@@ -9,9 +9,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <RootNamespace>AlbionRecolector</RootNamespace>
+    <!-- lo que muestra el encabezado de la consola; release.yml la reemplaza con el número del tag -->
+    <Version>0.2.0</Version>
+    <Product>Recolector de Smogg</Product>
+    <AssemblyTitle>Recolector de Smogg</AssemblyTitle>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- al publicar como un solo .exe: comprimido y sin .pdb suelto -->
     <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+    <!-- todo adentro del .exe (también las .dll nativas, si alguna paquete trae): se abre solo, sin otros archivos al lado -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 

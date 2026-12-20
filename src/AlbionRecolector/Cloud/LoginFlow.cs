@@ -73,7 +73,7 @@ public static class LoginFlow
             log("Abriendo la web para vincular. Si no se abre sola, copiá esta dirección en el navegador:");
             log("  " + url);
             try { openBrowser(url); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            log("Entrá con Discord y tocá «Vincular recolector». Esperando… (Ctrl+C para cancelar)");
+            log("Entrá con Discord y tocá «Vincular recolector». Esperando… (5 minutos como máximo)");
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
