@@ -17,12 +17,21 @@ public sealed class PhotonPacketParser
     private const byte CmdSendUnreliable = 7;
     private const byte CmdSendFragment = 8;
 
-    private const int MaxFragmentTotal = 16 * 1024 * 1024;
+    private const int MaxFragmentTotal = 4 * 1024 * 1024;
+    private const int MaxFragmentBytes = 65_535;             // un fragmento entra en un datagrama UDP
+    private const long MaxPendingBytes = 32L * 1024 * 1024;  // memoria de todos los mensajes a medio armar
     private const int MaxPendingAssemblies = 256;
     private static readonly TimeSpan FragmentTimeout = TimeSpan.FromSeconds(15);
 
     private readonly Action<PhotonMessage> _onMessage;
     private readonly Dictionary<(short peer, int challenge, byte channel, int seq), FragmentAssembly> _fragments = new();
+    private long _pendingBytes;
+
+    // últimos mensajes leídos: una retransmisión (o el mismo paquete visto por otro adaptador) trae la misma secuencia y el
+    // mismo contenido. Se compara también el contenido porque cada sentido de la conexión numera por su lado.
+    private const int MaxRecent = 16_384;
+    private readonly HashSet<(short peer, int challenge, byte channel, int seq, int extra, int hash)> _recent = new();
+    private readonly Queue<(short peer, int challenge, byte channel, int seq, int extra, int hash)> _recentOrder = new();
 
     public PhotonPacketParser(Action<PhotonMessage> onMessage)
     {
@@ -31,6 +40,20 @@ public sealed class PhotonPacketParser
 
     /// <summary>Errores de decodificación contados (para el modo detallado).</summary>
     public int Errors { get; private set; }
+
+    /// <summary>Mensajes repetidos que se descartaron.</summary>
+    public int Repeated { get; private set; }
+
+    private bool IsRepeated(short peer, int challenge, byte channel, int seq, int extra, ReadOnlySpan<byte> content)
+    {
+        var h = new HashCode();
+        h.AddBytes(content);
+        var key = (peer, challenge, channel, seq, extra, h.ToHashCode());
+        if (!_recent.Add(key)) { Repeated++; return true; }
+        _recentOrder.Enqueue(key);
+        if (_recentOrder.Count > MaxRecent) _recent.Remove(_recentOrder.Dequeue());
+        return false;
+    }
 
     public void ReceiveUdpPayload(ReadOnlySpan<byte> payload)
     {
@@ -66,16 +89,17 @@ public sealed class PhotonPacketParser
             int length = BinaryPrimitives.ReadInt32BigEndian(p[(offset + 4)..]);
             if (length < CommandHeaderLength || length > p.Length - offset) return 0;
 
+            int seq = BinaryPrimitives.ReadInt32BigEndian(p[(offset + 8)..]);
             var body = p.Slice(offset + CommandHeaderLength, length - CommandHeaderLength);
             try
             {
                 switch (type)
                 {
                     case CmdSendReliable:
-                        HandleMessage(body);
+                        if (!IsRepeated(peerId, challenge, channel, seq, 0, body)) HandleMessage(body);
                         break;
                     case CmdSendUnreliable:
-                        if (body.Length > 4) HandleMessage(body[4..]); // 4 bytes de secuencia no confiable
+                        if (body.Length > 4 && !IsRepeated(peerId, challenge, channel, seq, 1 + BinaryPrimitives.ReadInt32BigEndian(body), body)) HandleMessage(body[4..]); // 4 bytes de secuencia no confiable
                         break;
                     case CmdSendFragment:
                         HandleFragment(body, peerId, challenge, channel);
@@ -118,7 +142,7 @@ public sealed class PhotonPacketParser
         var data = body[20..];
 
         if (total <= 0 || total > MaxFragmentTotal || count <= 0 || count > 16 * 1024 || number < 0 || number >= count
-            || fragOffset < 0 || fragOffset > total - data.Length)
+            || total > (long)count * MaxFragmentBytes || fragOffset < 0 || fragOffset > total - data.Length)
         {
             Errors++;
             return;
@@ -129,9 +153,15 @@ public sealed class PhotonPacketParser
         var key = (peerId, challenge, channel, startSeq);
         if (!_fragments.TryGetValue(key, out var asm) || asm.Total != total || asm.Count != count)
         {
-            if (_fragments.Count >= MaxPendingAssemblies) _fragments.Clear();
+            if (asm != null) Forget(key);
+            if (_fragments.Count >= MaxPendingAssemblies || _pendingBytes + total > MaxPendingBytes)
+            {
+                _fragments.Clear();
+                _pendingBytes = 0;
+            }
             asm = new FragmentAssembly(total, count);
             _fragments[key] = asm;
+            _pendingBytes += total;
         }
 
         if (!asm.Add(number, fragOffset, data))
@@ -141,9 +171,14 @@ public sealed class PhotonPacketParser
 
         if (asm.IsComplete)
         {
-            _fragments.Remove(key);
-            HandleMessage(asm.Buffer);
+            Forget(key);
+            if (!IsRepeated(peerId, challenge, channel, startSeq, 0, asm.Buffer)) HandleMessage(asm.Buffer);
         }
+    }
+
+    private void Forget((short, int, byte, int) key)
+    {
+        if (_fragments.Remove(key, out var asm)) _pendingBytes -= asm.Total;
     }
 
     private void CleanupFragments()
@@ -155,7 +190,7 @@ public sealed class PhotonPacketParser
         {
             if (now - v.LastSeen > FragmentTimeout) (old ??= new()).Add(k);
         }
-        if (old != null) foreach (var k in old) _fragments.Remove(k);
+        if (old != null) foreach (var k in old) Forget(k);
     }
 
     private sealed class FragmentAssembly

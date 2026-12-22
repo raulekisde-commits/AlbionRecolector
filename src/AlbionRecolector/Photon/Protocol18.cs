@@ -35,11 +35,16 @@ public ref struct Protocol18Reader
 
     private readonly ReadOnlySpan<byte> _data;
     private int _pos;
+    private int _depth;
+
+    /// <summary>Niveles de listas dentro de listas que se aceptan: más que esto es un paquete roto o armado a propósito.</summary>
+    private const int MaxDepth = 64;
 
     public Protocol18Reader(ReadOnlySpan<byte> data)
     {
         _data = data;
         _pos = 0;
+        _depth = 0;
     }
 
     public int Position => _pos;
@@ -91,6 +96,19 @@ public ref struct Protocol18Reader
     public object? ReadValue() => ReadValue(ReadByte());
 
     public object? ReadValue(byte type)
+    {
+        Enter();
+        var value = ReadValueCore(type);
+        _depth--;
+        return value;
+    }
+
+    private void Enter()
+    {
+        if (++_depth > MaxDepth) throw new InvalidDataException("Demasiados niveles anidados en Protocol18");
+    }
+
+    private object? ReadValueCore(byte type)
     {
         if (type >= TCustomSlim && type <= TCustomSlimMax)
         {
@@ -218,7 +236,9 @@ public ref struct Protocol18Reader
         byte v = ReadByte();
         if (v == TDictionary)
         {
+            Enter();
             ReadDictionaryHeader();
+            _depth--;
         }
         else if (v == TArray)
         {

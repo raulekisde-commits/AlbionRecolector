@@ -65,6 +65,9 @@ public sealed class SmoggFolder
 
         /// <summary>Extra de AlbionRecolector (la web lo ignora): suma de los estimados de lo que había al abrirla.</summary>
         public long? EstimatedSilver { get; set; }
+
+        /// <summary>Extra de AlbionRecolector (la web lo ignora): true = cofre de la guild, false = banco; sin el campo, no se sabe.</summary>
+        public bool? IsGuild { get; set; }
     }
 
     public sealed class ContainerItemDto
@@ -113,14 +116,20 @@ public sealed class SmoggFolder
         Location = v.Location,
         MainLocationIndex = v.ClusterIndex,
         MapType = v.MapType,
-        VaultContainer = v.Tabs.Select(t => new VaultContainerDto
+        VaultContainer = v.Tabs.Select(t =>
         {
-            LastUpdate = t.LastUpdate == DateTime.MinValue ? DateTime.MinValue : DateTime.SpecifyKind(t.LastUpdate, DateTimeKind.Utc),
-            Guid = t.Guid,
-            Name = t.Name,
-            Icon = t.Icon,
-            Items = t.Items.Select(i => new ContainerItemDto { ItemIndex = i.ItemIndex, Quantity = i.Quantity }).ToList(),
-            EstimatedSilver = t.EstimatedSilver
+            // si se está terminando de identificar, se guarda la última versión completa
+            var (items, silver, at) = t.PendingSlots != null && t.Complete is { } c ? c : (t.Items, t.EstimatedSilver, t.LastUpdate);
+            return new VaultContainerDto
+            {
+                LastUpdate = at == DateTime.MinValue ? DateTime.MinValue : DateTime.SpecifyKind(at, DateTimeKind.Utc),
+                Guid = t.Guid,
+                Name = t.Name,
+                Icon = t.Icon,
+                Items = items.Select(i => new ContainerItemDto { ItemIndex = i.ItemIndex, Quantity = i.Quantity }).ToList(),
+                EstimatedSilver = silver,
+                IsGuild = t.IsGuild
+            };
         }).ToList()
     }).ToList();
 
@@ -170,7 +179,7 @@ public sealed class SmoggFolder
                 }
             }
         }
-        items.EstimatesChanged = false;
+        items.EstimatesChanged = items.EstimateDatesChanged = false;
 
         var list = Read<List<VaultDto>>(VaultsFile, log);
         foreach (var v in list ?? new())
@@ -189,7 +198,8 @@ public sealed class SmoggFolder
                     Icon = c.Icon,
                     LastUpdate = c.LastUpdate,
                     Items = c.Items.Select(i => new SlotItem(i.ItemIndex, i.Quantity)).ToList(),
-                    EstimatedSilver = c.EstimatedSilver
+                    EstimatedSilver = c.EstimatedSilver,
+                    IsGuild = c.IsGuild
                 });
             }
         }

@@ -20,7 +20,8 @@ public interface ISmoggApi
     Task<ActiveCta> ActiveCtaAsync(CancellationToken ct);
     /// <summary>Devuelve cuántas líneas aceptó el servidor y, si no las tomó, por qué (signups / ended).</summary>
     Task<(int Accepted, string? Reason)> PushLootAsync(ActiveCta cta, IReadOnlyList<LootLine> lines, CancellationToken ct);
-    Task PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct);
+    /// <summary>Devuelve null si la tomó (o ya la tenía); si no, por qué no.</summary>
+    Task<string?> PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct);
     /// <summary>Conexiones de la guild (migración v34). full = estado de todos (al empezar o con una lista nueva).
     /// Devuelve cuántas filas tomó el servidor y, si no las tomó, por qué.</summary>
     Task<(int Accepted, string? Reason)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct);
@@ -79,16 +80,17 @@ public sealed class CtaApi : ISmoggApi
         var args = Install();
         args["p_guild"] = cta.GuildId; args["p_run"] = cta.RunId; args["p_lines"] = rows;
         var r = await CallAsync("recolector_pub_cta_loot_push", args, ct);
-        return (r.TryGetProperty("accepted", out var a) ? a.GetInt32() : 0, r.TryGetProperty("reason", out var why) ? why.GetString() : null);
+        return (r.TryGetProperty("accepted", out var a) ? a.GetInt32() : 0, Reason(r));
     }
 
-    public async Task PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct)
+    public async Task<string?> PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct)
     {
         var args = Install();
         args["p_guild"] = cta.GuildId; args["p_run"] = cta.RunId;
         args["p_players"] = new JsonArray(players.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
         args["p_at"] = atUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-        await CallAsync("recolector_pub_cta_party", args, ct);
+        var r = await CallAsync("recolector_pub_cta_party", args, ct);
+        return Reason(r);
     }
 
     public async Task<(int Accepted, string? Reason)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct)
@@ -98,8 +100,11 @@ public sealed class CtaApi : ISmoggApi
         var args = Install();
         args["p_guild"] = cta.GuildId; args["p_run"] = cta.RunId; args["p_albion_guild"] = guild; args["p_full"] = full; args["p_rows"] = arr;
         var r2 = await CallAsync("recolector_pub_cta_presence_push", args, ct);
-        return (r2.TryGetProperty("accepted", out var a) ? a.GetInt32() : 0, r2.TryGetProperty("reason", out var why) ? why.GetString() : null);
+        return (r2.TryGetProperty("accepted", out var a) ? a.GetInt32() : 0, Reason(r2));
     }
+
+    private static string? Reason(JsonElement r) =>
+        r.TryGetProperty("reason", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString() : null;
 
     private JsonObject Install() => new() { ["p_install"] = _id.Id.ToString(), ["p_secret"] = _id.Secret };
 
@@ -110,6 +115,7 @@ public sealed class CtaApi : ISmoggApi
             Content = new StringContent(args.ToJsonString(), Encoding.UTF8, "application/json")
         };
         req.Headers.Add("apikey", _cfg.AnonKey);
+        req.Headers.Add(CloudConfig.VersionHeader, CloudConfig.Version);
         using var res = await _http.SendAsync(req, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)

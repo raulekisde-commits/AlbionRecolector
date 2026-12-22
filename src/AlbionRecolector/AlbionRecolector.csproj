@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <RootNamespace>AlbionRecolector</RootNamespace>
     <!-- lo que muestra el encabezado de la consola; release.yml la reemplaza con el número del tag -->
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>Recolector de Smogg</Product>
     <AssemblyTitle>Recolector de Smogg</AssemblyTitle>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- los códigos que cambian con los parches viajan adentro del .exe; un protocol-map.json al lado del .exe tiene prioridad -->
+    <!-- los códigos que cambian con los parches viajan adentro del .exe; solo se usa otro si se pide con la opción protocol-map (uno viejo suelto dejaba de leer datos sin avisar) -->
     <EmbeddedResource Include="..\..\protocol-map.json" LogicalName="protocol-map.json" />
   </ItemGroup>
 

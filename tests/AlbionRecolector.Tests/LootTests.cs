@@ -123,8 +123,8 @@ public class LootTests
             Loot.Add(lines.ToList());
             return Task.FromResult((lines.Count, (string?)null));
         }
-        public Task PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct)
-        { Parties.Add(players.ToList()); return Task.CompletedTask; }
+        public Task<string?> PushPartyAsync(ActiveCta cta, IReadOnlyList<string> players, DateTime atUtc, CancellationToken ct)
+        { Parties.Add(players.ToList()); return Task.FromResult<string?>(null); }
         public List<(string Guild, bool Full, List<PresenceChange> Rows)> Presence = new();
         public string? PresenceReason;
         public Task<(int, string?)> PushPresenceAsync(ActiveCta cta, string guild, bool full, IReadOnlyList<PresenceChange> rows, CancellationToken ct)

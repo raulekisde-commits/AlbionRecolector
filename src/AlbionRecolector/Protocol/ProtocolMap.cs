@@ -109,7 +109,7 @@ public sealed class ProtocolMap
 
     public static ProtocolMap Load(string path) => Parse(File.ReadAllText(path));
 
-    /// <summary>La copia de protocol-map.json que viaja adentro del .exe (se usa si no hay una al lado del programa).</summary>
+    /// <summary>La copia de protocol-map.json que viaja adentro del .exe (se usa siempre, salvo que se pida otro con --protocol-map).</summary>
     public static ProtocolMap LoadEmbedded()
     {
         using var stream = typeof(ProtocolMap).Assembly.GetManifestResourceStream("protocol-map.json")
@@ -172,19 +172,5 @@ public sealed class ProtocolMap
             result[prop.Name] = new MessageDef(prop.Name, code, pars);
         }
         return result;
-    }
-
-    /// <summary>Busca protocol-map.json al lado del programa y, si no está, subiendo carpetas (para correr desde el repo).</summary>
-    public static string? Find()
-    {
-        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
-        {
-            for (var dir = new DirectoryInfo(start); dir != null; dir = dir.Parent)
-            {
-                var candidate = Path.Combine(dir.FullName, "protocol-map.json");
-                if (File.Exists(candidate)) return candidate;
-            }
-        }
-        return null;
     }
 }

@@ -25,7 +25,13 @@ public sealed class ItemTracker
         _game = game;
     }
 
+    /// <summary>El ítem figura en la lista del juego (o no hay lista cargada para saberlo).</summary>
+    public bool IsKnown(int itemIndex) => !_game.HasItems || _game.ItemName(itemIndex) != null;
+
     public bool EstimatesChanged { get; set; }
+
+    /// <summary>Solo cambió la fecha de algún estimado (mismo valor visto otra vez): se guarda cada tanto, no en cada vuelta.</summary>
+    public bool EstimateDatesChanged { get; set; }
 
     public IReadOnlyDictionary<string, Dictionary<int, Estimate>> Estimates => _estimates;
 
@@ -57,6 +63,12 @@ public sealed class ItemTracker
         }
     }
 
+    /// <summary>
+    /// Al entrar a otro mapa los ids de objeto son de otro servidor: se olvidan los de antes, para no confundir
+    /// un ítem nuevo con uno viejo que tenía el mismo id.
+    /// </summary>
+    public void ForgetObjects() => _seen.Clear();
+
     public SeenItem? Get(long objectId) => _seen.TryGetValue(objectId, out var s) ? s : null;
 
     /// <summary>Carga o actualiza un estimado; si ya hay uno más nuevo para esa calidad, se queda el nuevo.</summary>
@@ -69,6 +81,7 @@ public sealed class ItemTracker
         if (byQuality.TryGetValue(quality, out var old) && old.SeenUtc > value.SeenUtc) return;
         if (old == value) return;
         byQuality[quality] = value;
-        EstimatesChanged = true;
+        if (old.ValueInternal == value.ValueInternal) EstimateDatesChanged = true;
+        else EstimatesChanged = true;
     }
 }

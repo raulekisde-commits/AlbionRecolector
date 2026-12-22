@@ -10,6 +10,9 @@ public interface IGameData
 
     /// <summary>Nombre en inglés del ítem (items.txt); null si no se conoce.</summary>
     string? ItemEnglishName(int index) => null;
+
+    /// <summary>Hay una lista de ítems cargada (sin ella no se puede saber si un número es válido).</summary>
+    bool HasItems => false;
 }
 
 /// <summary>
@@ -34,6 +37,8 @@ public sealed partial class GameData : IGameData
     }
 
     public int ItemCount => _items.Count;
+
+    public bool HasItems => _items.Count >= 1000;
 
     public string? ItemName(int index) => _items.GetValueOrDefault(index);
 

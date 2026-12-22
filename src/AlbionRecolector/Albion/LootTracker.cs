@@ -15,7 +15,7 @@ public sealed record LootLine(
 /// </summary>
 public sealed class LootTracker
 {
-    private const int MaxLines = 50000;
+    public const int MaxLines = 50000;
     private static readonly DateTime NumberEpoch = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private readonly IGameData _game;
@@ -32,6 +32,18 @@ public sealed class LootTracker
 
     public int Count => _lines.Count;
 
+    /// <summary>Líneas viejas descartadas por pasar MaxLines (Program avisa cuando deja de ser 0).</summary>
+    public int Dropped { get; private set; }
+
+    public int LastN => _lastN;
+
+    /// <summary>Carga el loot guardado por una corrida anterior; los números nuevos siguen después del último.</summary>
+    public void Restore(IEnumerable<LootLine> lines)
+    {
+        _lines.InsertRange(0, lines.OrderBy(l => l.N));
+        if (_lines.Count > 0) _lastN = Math.Max(_lastN, _lines.Max(l => l.N));
+    }
+
     public void OnNewCharacter(string? name, string? guild, string? alliance)
     {
         if (string.IsNullOrWhiteSpace(name)) return;
@@ -41,7 +53,12 @@ public sealed class LootTracker
     public void OnLoot(string? fromName, string? looterName, bool isSilver, int itemIndex, int quantity, DateTime nowUtc)
     {
         if (isSilver || string.IsNullOrWhiteSpace(looterName) || quantity < 1 || itemIndex <= 0) return;
-        if (_lines.Count >= MaxLines) return;
+        if (_lines.Count >= MaxLines)
+        {
+            // se descarta lo más viejo, de a mil para no mover la lista en cada línea
+            _lines.RemoveRange(0, 1000);
+            Dropped += 1000;
+        }
 
         var itemId = _game.ItemName(itemIndex) ?? $"UNKNOWN_{itemIndex}";
         var by = Affiliation(looterName);

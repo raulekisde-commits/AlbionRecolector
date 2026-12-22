@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using AlbionRecolector.Albion;
 using AlbionRecolector.Capture;
 using AlbionRecolector.Cloud;
@@ -128,8 +129,11 @@ public static class Program
             return 0;
         }
 
-        // protocol-map.json al lado del programa (o con --protocol-map) tiene prioridad; si no, el que viene adentro del .exe
-        var mapPath = opts.ProtocolMap ?? ProtocolMap.Find();
+        // siempre el protocol-map.json que viene adentro del .exe, salvo que se pida otro con --protocol-map: uno viejo que haya
+        // quedado al lado (las primeras versiones lo traían suelto) haría leer con códigos de otro parche
+        var mapPath = opts.ProtocolMap;
+        if (mapPath == null && File.Exists(Path.Combine(AppContext.BaseDirectory, "protocol-map.json")))
+            Detail("Hay un protocol-map.json al lado del programa: no se usa (para usarlo: --protocol-map archivo).");
         var map = mapPath != null ? ProtocolMap.Load(mapPath) : ProtocolMap.LoadEmbedded();
         Detail($"Códigos de {mapPath ?? "protocol-map.json incluido en el programa"} (StatisticsAnalysis {map.SyncedWithSa?[..7] ?? "?"}).");
 
@@ -147,6 +151,9 @@ public static class Program
             var value = tab.EstimatedSilver is long s ? $", valor estimado {s:N0} de plata" : string.Empty;
             gameLog($"Pestaña \"{tab.Name}\" ({vault.Location}): {count} casilleros con ítems{value}.");
         };
+
+        vaults.TabIncomplete += (vault, tab, missing) =>
+            gameLog($"Ojo: la pestaña \"{tab.Name}\" ({vault.Location}) se leyó a medias (faltan {missing} casilleros) y no se guarda ni se manda. Cerrala y volvé a abrirla.");
 
         var useTemp = opts.Folder == null;
         var folder = new SmoggFolder(opts.Folder ?? SmoggFolder.TempFolder);
@@ -190,6 +197,9 @@ public static class Program
         }
 
         var exporter = new SmoggExporter(dispatcher, folder, gameLog);
+        // copia en disco del loot hasta que la web lo tenga (no con una captura grabada ni si no se manda loot)
+        var lootFile = opts.PcapFile == null && !opts.NoCloud && !opts.NoPublic && !opts.ProbeCloud ? new LootFile(folder.Folder, dispatcher, gameLog) : null;
+        if (lootFile?.Load(DateTime.UtcNow) is > 0 and var restored) Detail($"Loot de los últimos días cargado del disco: {restored} líneas.");
         CloudExporter? cloud = null;
         CtaSync? cta = null;
         var install = InstallId.LoadOrCreate(InstallId.DefaultPath);
@@ -279,6 +289,16 @@ public static class Program
 
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+        // cerrar la ventana con la X: Windows da unos 5 segundos; se espera a que se guarde y se mande lo último
+        using var finished = new ManualResetEventSlim();
+        var windowClosed = false;
+        using var onClose = PosixSignalRegistration.Create(PosixSignal.SIGHUP, c =>
+        {
+            c.Cancel = true;
+            Volatile.Write(ref windowClosed, true);
+            stop.Cancel();
+            finished.Wait(TimeSpan.FromSeconds(4.5));
+        });
 
         // teclas en la ventana: L vincula con Discord sin cerrar el programa ni abrir otro archivo
         var interactive = !Console.IsInputRedirected;
@@ -329,15 +349,27 @@ public static class Program
         {
             var started = DateTime.UtcNow;
             var lastDiag = started;
-            bool warned = false, reportedFirst = false, saidEstimates = false;
+            bool warned = false, reportedFirst = false, saidEstimates = false, saidOutdated = false, saidDropped = false, saidSilence = false;
+            var lastPacketAt = started;
+            int lastTotal = 0;
+            var nextRecover = started + RecoverEvery;
+            var nextReopen = SilenceBeforeReopen;
             int lastDumpCount = 0, lastGuildList = 0;
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), stop.Token);
                 if (Interlocked.Exchange(ref justLinked, null) is CloudConfig linkedNow && !opts.NoCloud) StartCloud(linkedNow);
                 ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, gameLog, Detail);
+                lootFile?.Flush();
+                bool outdated;
                 lock (dispatcher.Sync)
                 {
+                    outdated = dispatcher.LooksOutdated;
+                    if (loot.Dropped > 0 && !saidDropped)
+                    {
+                        saidDropped = true;
+                        gameLog($"Ojo: se pasó de {LootTracker.MaxLines} líneas de loot; se descartan las más viejas.");
+                    }
                     if (dispatcher.Guild.ListVersion != lastGuildList)
                     {
                         lastGuildList = dispatcher.Guild.ListVersion;
@@ -360,7 +392,39 @@ public static class Program
                 }
                 if (cta != null) await cta.TickAsync(stop.Token);
 
+                if (outdated != saidOutdated)
+                {
+                    saidOutdated = outdated;
+                    if (outdated) ConsoleUi.Highlight("Juego", $"Ojo: llega tráfico de Albion pero no se entiende (v{Version}). Puede que un parche haya cambiado los códigos: "
+                        + "buscá una versión nueva del recolector. Mientras tanto no se mandan estimados.", ConsoleUi.Kind.Warn);
+                    else gameLog("Los datos del juego se vuelven a leer bien.");
+                }
+
                 int total = capture.TotalAlbionPackets;
+                var nowUtc = DateTime.UtcNow;
+                if (total != lastTotal)
+                {
+                    if (saidSilence) gameLog("Volvió a llegar tráfico de Albion.");
+                    lastTotal = total; lastPacketAt = nowUtc; saidSilence = false; nextReopen = SilenceBeforeReopen;
+                }
+                if (nowUtc >= nextRecover)
+                {
+                    nextRecover = nowUtc + RecoverEvery;
+                    // sin tráfico hace rato: el adaptador puede haber quedado abierto pero mudo (PC suspendida); como no llega nada,
+                    // reabrirlos no hace perder paquetes. Cada vez se espera el doble.
+                    var reopenAll = nowUtc - lastPacketAt >= nextReopen;
+                    if (reopenAll)
+                    {
+                        nextReopen *= 2;
+                        if (total > 0 && !saidSilence)
+                        {
+                            saidSilence = true;
+                            gameLog("Hace 2 minutos que no llega nada de Albion. Si cerraste el juego es normal; si seguís jugando, se reabren los adaptadores solos.");
+                        }
+                    }
+                    try { capture.Recover(reopenAll, gameLog, Detail); }
+                    catch (Exception e) when (e is SharpPcap.PcapException or InvalidOperationException) { Detail($"No se pudieron revisar los adaptadores: {e.Message}"); }
+                }
                 if (total > 0 && !reportedFirst)
                 {
                     reportedFirst = true;
@@ -384,13 +448,30 @@ public static class Program
         catch (OperationCanceledException) { }
 
         Log("Cerrando: se manda y se guarda lo último…");
-        if (cloud != null) await FlushCloud(cloud, webLog, Detail, TimeSpan.FromSeconds(10));
-        ReportWritten(exporter.Flush(), party, dispatcher.Siphoned, gameLog, Detail);
+        // primero el disco: si no alcanza el tiempo para mandar, no se pierde
+        lootFile?.Flush();
+        ReportWritten(exporter.Flush(closing: true), party, dispatcher.Siphoned, gameLog, Detail);
+        var limit = TimeSpan.FromSeconds(Volatile.Read(ref windowClosed) ? 1.5 : 10);
+        if (cta != null)
+        {
+            using var last = new CancellationTokenSource(limit);
+            await cta.FinishAsync(last.Token);
+        }
+        if (cloud != null)
+        {
+            await FlushCloud(cloud, webLog, Detail, limit);
+            ReportWritten(exporter.Flush(closing: true), party, dispatcher.Siphoned, gameLog, Detail); // saca del disco lo que se acaba de mandar
+        }
+        finished.Set();
         return 0;
     }
 
-    private static string Version =>
-        typeof(Program).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "?";
+    private static string Version => CloudConfig.Version;
+
+    /// <summary>Cada cuánto se revisa si se cayó o apareció un adaptador.</summary>
+    private static readonly TimeSpan RecoverEvery = TimeSpan.FromSeconds(15);
+    /// <summary>Sin ningún paquete por este tiempo se reabren todos los adaptadores.</summary>
+    private static readonly TimeSpan SilenceBeforeReopen = TimeSpan.FromMinutes(2);
 
     private static async Task FlushCloud(CloudExporter cloud, Action<string> log, Action<string> detail, TimeSpan limit, CancellationToken ct = default)
     {

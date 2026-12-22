@@ -23,6 +23,24 @@ public static class ConsoleUi
             Console.Title = AppName;
         }
         catch (Exception e) when (e is IOException or PlatformNotSupportedException or InvalidOperationException) { }
+        DisableQuickEdit();
+    }
+
+    /// <summary>
+    /// En la consola clásica de Windows un clic empieza a seleccionar texto y congela el programa hasta apretar una tecla.
+    /// Se apaga; para copiar queda clic derecho en el título → Editar → Marcar.
+    /// </summary>
+    private static void DisableQuickEdit()
+    {
+        const int stdInput = -10;
+        const uint quickEdit = 0x0040, extendedFlags = 0x0080;
+        if (!OperatingSystem.IsWindows() || Console.IsInputRedirected) return;
+        try
+        {
+            var handle = GetStdHandle(stdInput);
+            if (GetConsoleMode(handle, out var mode)) SetConsoleMode(handle, (mode & ~quickEdit) | extendedFlags);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
     }
 
     public static void Banner(string version)
@@ -127,6 +145,17 @@ public static class ConsoleUi
         Console.Write(text);
         Console.ForegroundColor = old;
     }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetConsoleMode(IntPtr handle, out uint mode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetConsoleMode(IntPtr handle, uint mode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint GetConsoleProcessList(uint[] processList, uint processCount);

@@ -12,7 +12,8 @@ public sealed record SiphonedEntry(long Ticks, string Player, long Amount, strin
 /// la petición GetGuildAccountLogs dice qué pestaña se abrió y la respuesta trae esa página del log
 /// (usuarios, cantidades y fechas en paralelo). Solo se guarda si la última pestaña pedida es la de energía.
 /// Abrir el log varias veces, o recorrer sus páginas, trae filas repetidas: se descartan por (jugador, cantidad, fecha exacta),
-/// la misma clave que usa StatisticsAnalysis.
+/// la misma clave que usa StatisticsAnalysis. Una fila guardada sin guild (archivo viejo, o log abierto antes de saber la guild)
+/// y la misma fila con guild son un solo movimiento: queda la que tiene guild (si no, el bot la cargaría dos veces).
 /// </summary>
 public sealed class SiphonedTracker
 {
@@ -23,6 +24,7 @@ public sealed class SiphonedTracker
     private readonly HashSet<(string Guild, string Player, long Amount, long Ticks)> _seen = new();
     private readonly List<SiphonedEntry> _entries = new();
     private int? _currentTab;
+    private bool _merged;
 
     public SiphonedTracker(int energyTab)
     {
@@ -43,8 +45,9 @@ public sealed class SiphonedTracker
     /// <summary>Carga lo que ya había guardado en el archivo (sin marcar cambios). Devuelve cuántas filas nuevas entraron.</summary>
     public int Restore(IEnumerable<SiphonedEntry> entries)
     {
+        _merged = false;
         int added = entries.Count(Add);
-        Changed = false;
+        Changed = _merged; // si el archivo traía la misma fila con y sin guild, se vuelve a escribir ya limpio
         return added;
     }
 
@@ -56,13 +59,14 @@ public sealed class SiphonedTracker
         if (users.Count != quantities.Count || users.Count != timestamps.Count) return null;
 
         int added = 0;
+        _merged = false;
         for (int i = 0; i < users.Count; i++)
         {
             if (string.IsNullOrWhiteSpace(users[i])) continue;
             // el servidor manda lo más nuevo primero; no se usa el orden: al guardar se ordena por fecha
             if (Add(new SiphonedEntry(timestamps[i], users[i].Trim(), quantities[i] / FixPointScale, guild?.Trim() ?? string.Empty))) added++;
         }
-        if (added > 0) Changed = true;
+        if (added > 0 || _merged) Changed = true;
         return added;
     }
 
@@ -72,7 +76,23 @@ public sealed class SiphonedTracker
         e = e with { Ticks = e.Ticks - e.Ticks % TimeSpan.TicksPerSecond };
         if (e.Amount == 0 || string.IsNullOrWhiteSpace(e.Player)) return false;
         // con dos guilds (Smogg y Smogged) puede haber la misma fila en los dos logs: la guild es parte de la clave
-        if (!_seen.Add((e.Guild.ToLowerInvariant(), e.Player.ToLowerInvariant(), e.Amount, e.Ticks))) return false;
+        var player = e.Player.ToLowerInvariant();
+        if (e.Guild.Length == 0 && _entries.Any(x => x.Ticks == e.Ticks && x.Amount == e.Amount && x.Guild.Length > 0
+                && string.Equals(x.Player, e.Player, StringComparison.OrdinalIgnoreCase)))
+        {
+            _merged = true;
+            return false; // ya está, y con guild
+        }
+        if (!_seen.Add((e.Guild.ToLowerInvariant(), player, e.Amount, e.Ticks))) return false;
+        if (e.Guild.Length > 0 && _seen.Remove((string.Empty, player, e.Amount, e.Ticks)))
+        {
+            // la misma fila estaba sin guild: se completa en vez de sumar otra
+            var i = _entries.FindIndex(x => x.Ticks == e.Ticks && x.Amount == e.Amount && x.Guild.Length == 0
+                && string.Equals(x.Player, e.Player, StringComparison.OrdinalIgnoreCase));
+            _entries[i] = e;
+            _merged = true;
+            return false;
+        }
         _entries.Add(e);
         return true;
     }

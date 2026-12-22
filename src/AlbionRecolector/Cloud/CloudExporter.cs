@@ -27,6 +27,8 @@ namespace AlbionRecolector.Cloud;
 public sealed class CloudExporter
 {
     public const int EstimateChunk = 1500;
+    /// <summary>Bytes de estimados por envío como mucho (la web corta en 300 KB contando los espacios que agrega).</summary>
+    public const int EstimateBytesChunk = 200_000;
     /// <summary>Pestañas por envío como mucho (la web acepta 50 lugares y 600 KB por envío).</summary>
     public const int VaultTabsChunk = 20;
     /// <summary>Bytes de pestañas por envío como mucho (la mitad del límite de la web, para tener margen).</summary>
@@ -188,7 +190,7 @@ public sealed class CloudExporter
 
         lock (_d.Sync)
         {
-            if (SendPublic && (PartyWhen == null || PartyWhen()) && Due("party", PartyEvery, now))
+            if (SendPublic && (PartyWhen == null || PartyWhen()) && !_d.Party.Uncertain && Due("party", PartyEvery, now))
             {
                 var players = _d.Party.Snapshot();
                 if (players.Count > 0)
@@ -216,7 +218,7 @@ public sealed class CloudExporter
                 }
             }
 
-            if (SendPublic && Due("est", EstimatesEvery, now))
+            if (SendPublic && !_d.LooksOutdated && Due("est", EstimatesEvery, now))
             {
                 est = new();
                 foreach (var (name, byQ) in _d.Items.Estimates)
@@ -271,9 +273,17 @@ public sealed class CloudExporter
         {
             // por nombre, para que un ítem no quede partido entre dos lotes
             var byName = est.GroupBy(x => x.Name, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
-            for (int i = 0; i < byName.Count; i += EstimateChunk)
+            for (int i = 0; i < byName.Count;)
             {
-                var chunk = byName.Skip(i).Take(EstimateChunk).ToList();
+                var chunk = byName.GetRange(i, 0);
+                for (int size = 0; i < byName.Count && chunk.Count < EstimateChunk; i++)
+                {
+                    // ,"NOMBRE": {"-1": [638000000000000000, 123456789012]}
+                    int bytes = byName[i].Key.Length + 8 + byName[i].Count() * 48;
+                    if (chunk.Count > 0 && size + bytes > EstimateBytesChunk) break;
+                    size += bytes;
+                    chunk.Add(byName[i]);
+                }
                 var items = new JsonObject();
                 foreach (var g in chunk)
                 {
