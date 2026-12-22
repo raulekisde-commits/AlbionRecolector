@@ -70,7 +70,12 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
   `recolector_pub_cta_loot_push`, `recolector_pub_cta_presence_push` (conectados durante el CTA, migración v34). Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
   migración en `smogg-web-stock`: leer su definición en la base antes de cambiar lo que se manda.
 - Archivos de la carpeta (temporal o `--carpeta`): mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.
-- `protocol-map.json` va como recurso dentro del .exe (`ProtocolMap.LoadEmbedded`); uno al lado del programa tiene prioridad.
+- `protocol-map.json` va como recurso dentro del .exe (`ProtocolMap.LoadEmbedded`) y es el que se usa siempre;
+  otro, solo con `--protocol-map archivo`.
+
+- Cada envío lleva la cabecera `x-recolector-version`.
+- Party, loot y conectados del CTA van por separado (`CtaSync`): si la web rechaza uno (error o `reason`), los otros siguen.
+  El loot se copia en disco (`Export/LootFile`, `LootPendiente.jsonl`, 3 días) hasta que la web lo recibe.
 
 ## Conectados de la guild y embo
 - La lista de miembros llega UNA vez, al entrar con el personaje (GuildInfo largo, código 103); tocar G no la pide de nuevo.

@@ -61,6 +61,7 @@ public sealed class CloudSender : ICloudSink
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
         req.Headers.Add("apikey", _cfg.AnonKey);
+        req.Headers.Add(CloudConfig.VersionHeader, CloudConfig.Version);
         try
         {
             using var res = await _http.SendAsync(req, ct);

@@ -9,6 +9,10 @@ public sealed class SmoggExporter
     private readonly SmoggFolder _folder;
     private readonly Action<string> _log;
     private readonly Func<DateTime> _clock;
+    private DateTime _estimatesWritten = DateTime.MinValue;
+
+    /// <summary>Si solo cambiaron las fechas de los estimados, el archivo se reescribe como mucho cada este tiempo.</summary>
+    public static readonly TimeSpan EstimateDatesEvery = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// Si se da, las pestañas para las que devuelve true (la web ya las tiene) no se escriben en Vaults.json: en la carpeta
@@ -24,8 +28,8 @@ public sealed class SmoggExporter
         _clock = clock ?? (() => DateTime.UtcNow);
     }
 
-    /// <summary>Guarda lo que cambió. Devuelve los archivos escritos.</summary>
-    public IReadOnlyList<string> Flush()
+    /// <summary>Guarda lo que cambió. Devuelve los archivos escritos. Con <paramref name="closing"/> no deja nada para después.</summary>
+    public IReadOnlyList<string> Flush(bool closing = false)
     {
         List<SmoggFolder.VaultDto>? vaults = null;
         List<SmoggFolder.EstimateDto>? estimates = null;
@@ -49,10 +53,11 @@ public sealed class SmoggExporter
                 _d.Vaults.Changed = false;
             }
 
-            if (_d.Items.EstimatesChanged)
+            if (_d.Items.EstimatesChanged || (_d.Items.EstimateDatesChanged && (closing || _clock() - _estimatesWritten >= EstimateDatesEvery)))
             {
                 estimates = SmoggFolder.ToDto(_d.Items.Estimates, _d.Items.SentEstimate);
-                _d.Items.EstimatesChanged = false;
+                _d.Items.EstimatesChanged = _d.Items.EstimateDatesChanged = false;
+                _estimatesWritten = _clock();
             }
 
             if (_d.Party.Changed)

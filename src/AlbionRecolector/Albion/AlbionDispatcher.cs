@@ -44,6 +44,25 @@ public sealed class AlbionDispatcher
 
     public event Action<string>? Trace;
 
+    // ---- ¿los códigos siguen siendo los de este parche? ----
+    // De los eventos conocidos se mira si traen lo que tienen que traer (un nombre, un ítem que existe). Si después de un parche
+    // los códigos se corrieron, casi nada coincide.
+    private const int EventsWithoutAnyRead = 3000;
+    private const int MinWrong = 50;
+
+    public int Events { get; private set; }
+    public int ReadOk { get; private set; }
+    public int ReadWrong { get; private set; }
+
+    /// <summary>true si parece que un parche de Albion cambió los códigos: llega tráfico y no se entiende, o lo que se lee no tiene sentido.</summary>
+    public bool LooksOutdated => (ReadOk == 0 && Events >= EventsWithoutAnyRead) || (ReadWrong >= MinWrong && ReadWrong > ReadOk);
+
+    private void Check(bool ok)
+    {
+        if (ok) ReadOk++; else ReadWrong++;
+        if (ReadOk + ReadWrong >= 2000) { ReadOk /= 2; ReadWrong /= 2; } // pesa más lo reciente
+    }
+
     public void OnMessage(PhotonMessage message)
     {
         lock (Sync)
@@ -53,6 +72,7 @@ public sealed class AlbionDispatcher
                 switch (message.Kind)
                 {
                     case PhotonMessageKind.Event:
+                        Events++;
                         if (Code(message, _map.EventCodeParam) is short ev && _map.EventByCode(ev) is MessageDef def)
                         {
                             HandleEvent(def, message.Parameters);
@@ -96,6 +116,7 @@ public sealed class AlbionDispatcher
         switch (def.Name)
         {
             case "Join":
+                Items.ForgetObjects();
                 Party.OnJoin(p.Long(def["objectId"]), p.Guid(def["guid"]), p.String(def["nombre"]));
                 Trace?.Invoke($"Personaje: {Party.LocalName}");
                 break;
@@ -120,6 +141,7 @@ public sealed class AlbionDispatcher
 
         if (_itemEvents.Contains(def.Name))
         {
+            Check(p.Int(def["item"]) is int known && known > 0 && Items.IsKnown(known));
             int? quality = null;
             if (def.Name == "NewEquipmentItem")
             {
@@ -172,11 +194,13 @@ public sealed class AlbionDispatcher
                 Guild.OnGuildInfo(p.String(def["guild"]), p.StringList(def["nombres"]), p.BoolList(def["conectados"]), now);
                 break;
             case "GuildMemberUpdated":
+                Check(!string.IsNullOrWhiteSpace(p.String(def["nombre"])));
                 Guild.OnMemberUpdated(p.String(def["nombre"]), p.Bool(def["conectado"]),
                     p.Long(def["hora"]) is long t && t > 0 && t < DateTime.MaxValue.Ticks ? new DateTime(t, DateTimeKind.Utc) : null, now);
                 break;
 
             case "NewCharacter":
+                Check(!string.IsNullOrWhiteSpace(p.String(def["nombre"])));
                 Party.OnNewCharacter(p.Long(def["objectId"]), p.String(def["nombre"]), p.LongList(def["equipo"]), now);
                 Loot?.OnNewCharacter(p.String(def["nombre"]), p.String(def["guild"]), p.String(def["alianza"]));
                 break;

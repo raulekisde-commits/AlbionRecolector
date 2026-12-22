@@ -36,6 +36,12 @@ public sealed class PartyTracker
 
     public Guid? LocalGuid { get; private set; }
 
+    /// <summary>
+    /// true si alguien salió de la party sin saber todavía cuál es el personaje propio (programa abierto con el personaje ya
+    /// adentro): puede haber sido uno mismo, así que la lista no se manda hasta saberlo.
+    /// </summary>
+    public bool Uncertain { get; private set; }
+
     public IReadOnlyList<string> MemberNames => _members.Select(m => m.Name).ToList();
 
     public void OnJoin(long? objectId, Guid? guid, string? name)
@@ -44,11 +50,18 @@ public sealed class PartyTracker
         LocalName = name;
         LocalGuid = guid;
         if (objectId is long id) _nameByObjectId[id] = name;
+        if (Uncertain && guid is Guid me)
+        {
+            Uncertain = false;
+            if (_members.All(m => m.Guid != me)) _members.Clear(); // el que había salido era uno mismo
+            Changed = true;
+        }
     }
 
     public void OnPartyJoined(IReadOnlyList<Guid> guids, IReadOnlyList<string> names, DateTime nowUtc)
     {
         _members.Clear();
+        Uncertain = false;
         for (int i = 0; i < Math.Min(guids.Count, names.Count); i++)
         {
             if (guids[i] != Guid.Empty && !string.IsNullOrWhiteSpace(names[i])) _members.Add((guids[i], names[i]));
@@ -73,7 +86,7 @@ public sealed class PartyTracker
         }
         else
         {
-            _members.RemoveAll(m => m.Guid == g);
+            if (_members.RemoveAll(m => m.Guid == g) > 0 && LocalGuid == null) Uncertain = true;
         }
         Touch(nowUtc);
     }
@@ -81,6 +94,7 @@ public sealed class PartyTracker
     public void OnDisbanded(DateTime nowUtc)
     {
         _members.Clear();
+        Uncertain = false;
         Touch(nowUtc);
     }
 

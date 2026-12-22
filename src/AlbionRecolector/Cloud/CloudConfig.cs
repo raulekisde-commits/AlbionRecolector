@@ -21,6 +21,11 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
 
     public const string Prefix = "SMGR1.";
 
+    /// <summary>Versión del programa en cada envío: la web puede saber (o frenar) qué versión quedó vieja después de un parche.</summary>
+    public const string VersionHeader = "x-recolector-version";
+
+    public static string Version => typeof(CloudConfig).Assembly.GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "0";
+
     /// <summary>
     /// Enlace público de la web Smogg (sin clave personal: solo party y estimados). Viene de fábrica para no tener que pasarlo a mano;
     /// no tiene nada secreto (es la dirección de la web y su clave publishable, la misma que baja cualquiera que abre la página).

@@ -9,7 +9,8 @@ public sealed class VaultTab
     public required Guid Guid { get; init; }
     public string Name { get; set; } = string.Empty;
     public string Icon { get; set; } = string.Empty;
-    public bool IsGuild { get; set; }
+    /// <summary>true = cofre de la guild, false = banco personal, null = no se sabe (cargada de un archivo que no lo decía).</summary>
+    public bool? IsGuild { get; set; }
 
     /// <summary>Cuándo se abrió por última vez (DateTime.MinValue = nunca se vio el contenido).</summary>
     public DateTime LastUpdate { get; set; } = DateTime.MinValue;
@@ -18,6 +19,9 @@ public sealed class VaultTab
 
     /// <summary>Ids de objeto de los casilleros, mientras falte saber qué ítem es alguno.</summary>
     internal List<long>? PendingSlots { get; set; }
+
+    /// <summary>La última versión completa, mientras se identifica la nueva: es la que se guarda, y la que queda si no se completa.</summary>
+    internal (List<SlotItem> Items, long? Silver, DateTime LastUpdate)? Complete { get; set; }
 
     /// <summary>Valor estimado total (plata) con los estimados de cada ítem al abrirla; null si no se sabe.</summary>
     public long? EstimatedSilver { get; set; }
@@ -78,6 +82,9 @@ public sealed class VaultTracker
     /// <summary>Se llama cuando una pestaña quedó completa (para avisar en la consola).</summary>
     public event Action<Vault, VaultTab>? TabCaptured;
 
+    /// <summary>Una pestaña no se pudo leer entera (cuántos casilleros faltaron): queda la versión anterior y no se manda.</summary>
+    public event Action<Vault, VaultTab, int>? TabIncomplete;
+
     public static string ClusterOf(string locationString)
     {
         // "6466931c-65a1-4c5d-870b-8724cf2611dc@3007" → "3007"
@@ -123,7 +130,7 @@ public sealed class VaultTracker
         }
 
         // banco personal primero, después el cofre de la guild (como en StatisticsAnalysis)
-        var ordered = vault.Tabs.Where(t => !t.IsGuild).Concat(vault.Tabs.Where(t => t.IsGuild)).ToList();
+        var ordered = vault.Tabs.Where(t => t.IsGuild != true).Concat(vault.Tabs.Where(t => t.IsGuild == true)).ToList();
         vault.Tabs.Clear();
         vault.Tabs.AddRange(ordered);
         Changed = true;
@@ -135,6 +142,7 @@ public sealed class VaultTracker
         var (vault, tab) = Find(tabGuid);
         if (tab == null || vault == null) return; // no es una pestaña de banco (inventario, loot, otro cofre)
 
+        if (tab.PendingSlots == null) tab.Complete = (tab.Items, tab.EstimatedSilver, tab.LastUpdate);
         tab.PendingSlots = slotObjectIds.ToList();
         tab.LastUpdate = nowUtc;
         Changed = true;
@@ -157,7 +165,7 @@ public sealed class VaultTracker
     {
         var slots = tab.PendingSlots!;
         var items = new List<SlotItem>(slots.Count);
-        bool missing = false;
+        int missing = 0;
         long silver = 0;
         bool silverKnown = true;
         foreach (var id in slots)
@@ -172,18 +180,27 @@ public sealed class VaultTracker
             else
             {
                 items.Add(new SlotItem(0, 0));
-                missing = true;
+                missing++;
             }
         }
 
         tab.Items = items;
-        tab.EstimatedSilver = silverKnown && !missing ? silver : (silver > 0 ? silver : null);
+        tab.EstimatedSilver = silverKnown && missing == 0 ? silver : (silver > 0 ? silver : null);
         Changed = true;
 
-        if (!missing || nowUtc - tab.LastUpdate > GiveUpResolving)
+        if (missing == 0)
         {
             tab.PendingSlots = null;
+            tab.Complete = null;
             TabCaptured?.Invoke(vault, tab);
+        }
+        else if (nowUtc - tab.LastUpdate > GiveUpResolving)
+        {
+            // a medias no sirve: la web mostraría vacíos los casilleros que no se identificaron
+            if (tab.Complete is { } old) (tab.Items, tab.EstimatedSilver, tab.LastUpdate) = old;
+            tab.PendingSlots = null;
+            tab.Complete = null;
+            TabIncomplete?.Invoke(vault, tab, missing);
         }
     }
 

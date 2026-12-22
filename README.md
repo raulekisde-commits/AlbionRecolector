@@ -22,8 +22,8 @@ Smogg SA, para subirlo a mano). Detalle en [`docs/smogg.md`](docs/smogg.md).
 
 El Release arma un solo `AlbionRecolector.exe` (no necesita .NET ni otro archivo; sí Npcap): se abre con doble clic.
 La ventana se llama «Recolector de Smogg». La primera vez abre sola la web para vincular con Discord, y con el programa
-abierto la tecla **L** vuelve a vincular (lo mismo que `--login`). `protocol-map.json` va adentro del .exe; si se pone uno
-al lado del programa, se usa ese.
+abierto la tecla **L** vuelve a vincular (lo mismo que `--login`). `protocol-map.json` va adentro del .exe y es el que se
+usa siempre; para probar con otro: `--protocol-map archivo`.
 
 ## Compilar y probar
 ```

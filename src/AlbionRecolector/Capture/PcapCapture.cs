@@ -12,7 +12,10 @@ public sealed class PcapCapture : IDisposable
 {
     private readonly IReadOnlyList<int> _ports;
     private readonly Action<ReadOnlyMemory<byte>> _onUdpPayload;
-    private readonly List<ICaptureDevice> _open = new();
+    private readonly Dictionary<string, LibPcapLiveDevice> _open = new();
+    private readonly ConcurrentQueue<string> _stopped = new();
+    private readonly HashSet<string> _failed = new();
+    private string? _onlyDevice;
     private readonly bool _diagnostic;
     private readonly ConcurrentDictionary<string, int> _albionPackets = new();
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, int>> _udpFlows = new();
@@ -52,12 +55,55 @@ public sealed class PcapCapture : IDisposable
     public int StartLive(int? deviceIndex, Action<string> log)
     {
         var devices = Devices();
-        IEnumerable<LibPcapLiveDevice> chosen = deviceIndex is int i
-            ? devices.Skip(i).Take(1)
-            // Todos los adaptadores que no son loopback, tengan IP o no: los túneles de gaming
-            // (ExitLag, WireGuard, TAP/Wintun) crean adaptadores virtuales y no siempre muestran IP.
-            : devices.Where(d => !d.Loopback);
+        if (deviceIndex is int i)
+        {
+            _onlyDevice = devices.Skip(i).FirstOrDefault()?.Name;
+            if (_onlyDevice == null) return 0;
+        }
+        OpenMissing(devices, log);
+        return _open.Count;
+    }
 
+    /// <summary>
+    /// Se llama cada tanto: cierra los adaptadores que dejaron de capturar (se cortó la red, la PC se suspendió) y abre los que
+    /// falten, incluidos los que aparecieron después (una VPN abierta más tarde). Con <paramref name="all"/> reabre todos.
+    /// Devuelve cuántos abrió.
+    /// </summary>
+    public int Recover(bool all, Action<string> log, Action<string> detail)
+    {
+        while (_stopped.TryDequeue(out var name))
+        {
+            if (!_open.Remove(name, out var lost)) continue;
+            log($"Se cortó la captura en {Describe(lost)}: se vuelve a abrir solo cuando esté disponible.");
+            CloseDevice(lost);
+        }
+        if (all)
+        {
+            foreach (var d in _open.Values) CloseDevice(d);
+            _open.Clear();
+        }
+        return OpenMissing(LibPcapLiveDeviceList.New().ToList(), detail);
+    }
+
+    private void OnStopped(object sender, CaptureStoppedEventStatus status)
+    {
+        // corre en el hilo de captura: acá solo se anota
+        if (status == CaptureStoppedEventStatus.ErrorWhileCapturing && sender is ICaptureDevice d) _stopped.Enqueue(d.Name);
+    }
+
+    private void CloseDevice(LibPcapLiveDevice d)
+    {
+        d.OnPacketArrival -= OnPacket;
+        d.OnCaptureStopped -= OnStopped;
+        try { d.StopCapture(); d.Close(); } catch (PcapException) { }
+    }
+
+    private int OpenMissing(IReadOnlyList<LibPcapLiveDevice> devices, Action<string> log)
+    {
+        // Todos los adaptadores que no son loopback, tengan IP o no: los túneles de gaming
+        // (ExitLag, WireGuard, TAP/Wintun) crean adaptadores virtuales y no siempre muestran IP.
+        var chosen = devices.Where(d => !_open.ContainsKey(d.Name) && (_onlyDevice != null ? d.Name == _onlyDevice : !d.Loopback));
+        int opened = 0;
         foreach (var device in chosen)
         {
             try
@@ -65,16 +111,20 @@ public sealed class PcapCapture : IDisposable
                 device.Open(new DeviceConfiguration { Mode = DeviceModes.None, ReadTimeout = 500 });
                 device.Filter = Filter;
                 device.OnPacketArrival += OnPacket;
+                device.OnCaptureStopped += OnStopped;
                 device.StartCapture();
-                _open.Add(device);
+                _open[device.Name] = device;
+                _failed.Remove(device.Name);
+                opened++;
                 log($"Escuchando: {Describe(device)}{(device.Interface?.FriendlyName == null ? string.Empty : $" (id {device.Name})")}");
             }
             catch (Exception e) when (e is PcapException or DeviceNotReadyException or InvalidOperationException)
             {
-                log($"No se pudo abrir {Describe(device)}: {e.Message}");
+                if (_failed.Add(device.Name)) log($"No se pudo abrir {Describe(device)}: {e.Message}");
+                CloseDevice(device);
             }
         }
-        return _open.Count;
+        return opened;
     }
 
     /// <summary>Lee un archivo .pcap grabado (para probar sin el juego). Bloquea hasta terminar.</summary>
@@ -130,10 +180,7 @@ public sealed class PcapCapture : IDisposable
 
     public void Dispose()
     {
-        foreach (var d in _open)
-        {
-            try { d.StopCapture(); d.Close(); } catch (PcapException) { }
-        }
+        foreach (var d in _open.Values) CloseDevice(d);
         _open.Clear();
     }
 }

@@ -20,6 +20,9 @@ se manda lo que falte. Con `--carpeta %USERPROFILE%\Smogg-SA` se guarda todo com
   No hace falta el botón "Capturar party". Si la party se disuelve, `Party.json` se queda con la última
   (para poder cargarla en la CTA después).
 - Todo se guarda a los pocos segundos (Smogg SA guardaba cada 2 minutos).
+- Cada pestaña de `Vaults.json` trae `IsGuild` (true = cofre de la guild, false = banco). La web lo ignora.
+- Una pestaña que no se pudo leer entera no se guarda ni se manda: queda la versión anterior y la consola pide volver a abrirla.
+- El loot del CTA se copia en `LootPendiente.jsonl` (los últimos 3 días) para no perderlo si el programa se cierra.
 - Cada pestaña de `Vaults.json` trae además `EstimatedSilver`: la suma de los estimados de lo que había al
   abrirla. La web no lo usa todavía; la consola lo muestra al abrir cada pestaña.
 - No guarda `BlackMarketHistory.json` (no se pidió). La web sigue funcionando sin ese archivo.
