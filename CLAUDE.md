@@ -67,7 +67,7 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
 
 ## Contratos con la web
 - RPC que usa hoy: `recolector_pub_push`, `recolector_push`, `recolector_pub_cta_active`, `recolector_pub_cta_party`,
-  `recolector_pub_cta_loot_push`, `recolector_pub_cta_presence_push` (conectados durante el CTA, migración v34). Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
+  `recolector_pub_cta_loot_push`, `recolector_pub_cta_presence_push` (conectados durante el CTA, migración v34), `recolector_embo_push` (energía sifonada, clave personal, migración v42). Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
   migración en `smogg-web-stock`: leer su definición en la base antes de cambiar lo que se manda.
 - Archivos de la carpeta (temporal o `--carpeta`): mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.
 - `protocol-map.json` va como recurso dentro del .exe (`ProtocolMap.LoadEmbedded`) y es el que se usa siempre;
@@ -82,6 +82,7 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
   Hay que abrir el recolector antes de entrar. Cambios: GuildMemberUpdated (104). `--volcar-guild` guarda mensajes
   candidatos en `%USERPROFILE%\Smogg-SA\VolcadoGuild.txt` para investigar formatos.
 - Hay dos guilds (Smogg y Smogged): cada fila de `EnergiaSifonada.txt` lleva la columna `Guild` y la guild es parte de la clave.
+- La energía va a la web (kind `embo`, `CloudExporter`) con filas y tramos vistos enteros (`SiphonedTracker.PendingWindows`): ver `docs/smogg.md`.
 
 ## Pruebas
 - `dotnet test AlbionRecolector.sln -c Release` (.NET 8 SDK; si no está instalado, correr el workflow `build`).

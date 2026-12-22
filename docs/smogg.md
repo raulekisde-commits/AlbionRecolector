@@ -84,10 +84,19 @@ Nunca se modifica ni se reenvía nada del tráfico del juego. Al reiniciar el pr
 
 Lado web (smogg-web-stock): `recolector_v2/migracion_recolector_v20.sql` (pestañas) y `migracion_recolector_v21.sql` (público) y `recolector-nube.js`.
 
-## Energía sifonada (solo archivo, por ahora)
+## Energía sifonada (embotelladas)
 
-`EnergiaSifonada.txt` en la misma carpeta. **No va a la nube ni a la web**: es para comprobar a mano que los datos salen bien.
+`EnergiaSifonada.txt` en la carpeta, y **con clave personal de staff también va a la web** (`recolector_embo_push`, migración v42
+de smogg-web-stock). El bot la toma de ahí y la carga al balance de embo; el encargo diario del bot pide solo la guild y los días
+que nadie trajo.
 
+- Qué se manda: las filas con guild de los últimos 9 días (`g` Smogg/Smogged, `t` fecha UTC, `p` jugador, `a` cantidad con signo), en
+  lotes de 2000, y los **tramos vistos enteros** (`g`, `f` desde, `t` hasta). Una lectura del log son las respuestas que llegan seguidas
+  (menos de 3 min entre una y otra) de la misma guild: como el log se abre en la página más nueva, el tramo va desde la fila más vieja
+  de todas las páginas recorridas hasta el momento en que se abrió. Un día queda completo si un tramo lo cubre de 00:00 a 00:00 UTC.
+  Para que el día de ayer cuente hay que abrir el log después de las 00:00 UTC y pasar las páginas hasta antes de ayer.
+- Filas sin guild (el recolector se abrió después de entrar con el personaje y todavía no vio la guild) no se mandan.
+- Sin clave personal no se manda nada (son datos de la guild). Si la web rechaza la clave, se dejan de mandar pestañas y energía.
 - Se llena al abrir en el juego el **log de la cuenta de la guild** (ventana de la guild → pestaña de energía sifonada). Hay que ir
   pasando las páginas del log: cada página que el servidor manda se suma.
 - Formato igual al log de Albion que ya carga el bot (`/eco embo cargar-dia`): tabulaciones, `"Date"` `"Player"` `"Reason"` `"Amount"`,

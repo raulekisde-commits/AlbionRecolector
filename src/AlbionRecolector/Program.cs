@@ -13,8 +13,8 @@ public static class Program
     private const string Help = """
         Recolector de Smogg (AlbionRecolector): lee de forma pasiva el tráfico de Albion Online y guarda para la web Smogg
         la party, los estimados de los ítems y las pestañas del banco / cofre de la guild.
-        Además guarda, solo en la carpeta (no se manda a internet), el log de energía sifonada
-        de la guild en EnergiaSifonada.txt: se llena al abrir en el juego el log de la cuenta de la guild.
+        Además lee el log de energía sifonada de la guild (al abrir en el juego el log de la cuenta de la guild) y lo
+        guarda en EnergiaSifonada.txt; con clave personal de staff también lo manda a la web (embotelladas).
 
         Lo normal es abrirlo con doble clic: no hace falta ningún otro archivo ni el cmd.
         La primera vez se abre solo la web para vincularlo con tu Discord. Con el programa abierto:
