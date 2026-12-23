@@ -17,7 +17,7 @@ public sealed class SmoggFolder
     public const string VaultsFile = "Vaults.json";
     public const string EstimatesFile = "EstimatedMarketValues.json";
     public const string PartyFile = "Party.json";
-    /// <summary>Log de energía sifonada de la guild, en el formato del log de Albion que carga el bot (solo local, por ahora no va a la web).</summary>
+    /// <summary>Log de energía sifonada de la guild, en el formato del log de Albion que carga el bot (a la web va por CloudExporter, kind "embo").</summary>
     public const string SiphonedFile = "EnergiaSifonada.txt";
 
     private static readonly JsonSerializerOptions Json = new()

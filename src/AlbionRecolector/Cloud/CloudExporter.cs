@@ -17,6 +17,9 @@ namespace AlbionRecolector.Cloud;
 ///  - vaults:  pestañas del banco / cofre con contenido nuevo, en lotes de hasta 20 pestañas y ~300 KB (la web corta en 600 KB
 ///             por envío y junta pestaña por pestaña, así que partir no pierde nada). Si se vuelve a abrir una pestaña igual,
 ///             no se manda de nuevo (salvo que haga más de 1 h, para refrescar la fecha). Como mucho cada 10 s.
+///  - embo:    filas del log de energía sifonada (con guild, de los últimos EmboMaxAge) que la web no recibió, y los tramos del log
+///             vistos enteros (SiphonedTracker.PendingWindows). Lotes de EmboRowsChunk filas; los tramos van en el último. Cada 10 s.
+///             Va a recolector_embo_push (migración v42); el bot las carga al balance y pide en el encargo solo lo que falta.
 /// Lo que la web aceptó queda anotado en los lectores (VaultTab.SentContent, ItemTracker.MarkSent): SmoggExporter lo usa para
 /// borrar del disco las pestañas ya enviadas y para recordar los estimados enviados al volver a abrir el programa.
 /// Si falla (sin internet, la web ocupada, límite de envíos) no se pierde nada: lo pendiente se vuelve a calcular y se reintenta
@@ -35,6 +38,11 @@ public sealed class CloudExporter
     public const int VaultBytesChunk = 300_000;
     public static readonly TimeSpan PartyEvery = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan VaultsEvery = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan EmboEvery = TimeSpan.FromSeconds(10);
+    /// <summary>Filas de energía por envío (~70 bytes cada una; la web corta en 3000 filas y 400 KB).</summary>
+    public const int EmboRowsChunk = 2000;
+    /// <summary>Filas más viejas que esto no se mandan: el bot mira los últimos 10 días.</summary>
+    public static readonly TimeSpan EmboMaxAge = TimeSpan.FromDays(9);
     public static readonly TimeSpan EstimatesEvery = TimeSpan.FromSeconds(30);
     /// <summary>Una pestaña igual a la ya enviada se vuelve a mandar recién pasado este tiempo (solo para refrescar la fecha).</summary>
     public static readonly TimeSpan VaultRefresh = TimeSpan.FromHours(1);
@@ -83,9 +91,9 @@ public sealed class CloudExporter
     public Func<bool>? PartyWhen { get; init; }
 
     /// <summary>Qué aceptó la web en el último FlushAsync (para el resumen de la consola).</summary>
-    public sealed record Summary(bool Party, int Tabs, int Estimates)
+    public sealed record Summary(bool Party, int Tabs, int Estimates, int Embo = 0)
     {
-        public bool Any => Party || Tabs > 0 || Estimates > 0;
+        public bool Any => Party || Tabs > 0 || Estimates > 0 || Embo > 0;
 
         public override string ToString() => Describe(withEstimates: true);
 
@@ -94,6 +102,7 @@ public sealed class CloudExporter
         {
             Party ? "la party" : null,
             Tabs > 0 ? $"{Tabs} pestaña{(Tabs == 1 ? "" : "s")}" : null,
+            Embo > 0 ? $"{Embo} fila{(Embo == 1 ? "" : "s")} de energía sifonada" : null,
             withEstimates && Estimates > 0 ? $"{Estimates} estimado{(Estimates == 1 ? "" : "s")}" : null
         }.Where(x => x != null));
     }
@@ -112,12 +121,12 @@ public sealed class CloudExporter
         var batches = Collect(now);
         var sent = 0;
         var failedKinds = new HashSet<string>();
-        bool party = false; int tabs = 0, est = 0;
+        bool party = false; int tabs = 0, est = 0, embo = 0;
         try
         {
             foreach (var b in batches)
             {
-                if (failedKinds.Contains(b.Kind) || (b.Kind == "vaults" && VaultsDisabled)) continue;
+                if (failedKinds.Contains(b.Kind) || (b.Kind is "vaults" or "embo" && VaultsDisabled)) continue;
                 if (sent > 0) await _delay(BetweenBatches, ct);
                 var r = await _sink.PushAsync(b.Kind, b.Payload, ct);
                 switch (r)
@@ -128,14 +137,15 @@ public sealed class CloudExporter
                         sent++;
                         if (b.Kind == "party") party = true;
                         else if (b.Kind == "vaults") tabs += b.Count;
+                        else if (b.Kind == "embo") embo += b.Count;
                         else est += b.Count;
                         if (_failures.GetValueOrDefault(b.Kind) > 0 && _lastError.ContainsKey(b.Kind)) Say(b.Kind, "Se recuperó la conexión con la web Smogg.");
                         _failures[b.Kind] = 0;
                         _lastError.Remove(b.Kind);
                         break;
-                    case PushResult.Fatal when b.Kind == "vaults":
+                    case PushResult.Fatal when b.Kind is "vaults" or "embo":
                         VaultsDisabled = true;
-                        _log($"La web Smogg rechazó tu clave personal ({_sink.LastError}): no se mandan más pestañas del banco. Pedí otra a staff y abrí el programa con --nube. La party y los estimados siguen.");
+                        _log($"La web Smogg rechazó tu clave personal ({_sink.LastError}): no se mandan más pestañas del banco ni la energía sifonada. Pedí otra a staff y abrí el programa con --nube. La party y los estimados siguen.");
                         break;
                     case PushResult.Fatal:
                         Disabled = true;
@@ -159,7 +169,7 @@ public sealed class CloudExporter
         }
         finally
         {
-            LastSummary = new(party, tabs, est);
+            LastSummary = new(party, tabs, est, embo);
         }
         return sent;
     }
@@ -186,6 +196,8 @@ public sealed class CloudExporter
         List<(string Name, int Q, Estimate E)>? est = null;
         List<(Vault Vault, VaultTab Tab, int Key, int Bytes)>? tabs = null;
         JsonNode? partyPayload = null;
+        IReadOnlyList<SiphonedEntry>? emboRows = null;
+        IReadOnlyList<SiphonedWindow>? emboWindows = null;
         string? partyKey = null;
 
         lock (_d.Sync)
@@ -216,6 +228,12 @@ public sealed class CloudExporter
                         tabs.Add((v, t, key, bytes));
                     }
                 }
+            }
+
+            if (_sink.CanSendVaults && !VaultsDisabled && Due("embo", EmboEvery, now))
+            {
+                emboRows = _d.Siphoned.PendingRows(now, EmboMaxAge);
+                emboWindows = _d.Siphoned.PendingWindows();
             }
 
             if (SendPublic && !_d.LooksOutdated && Due("est", EstimatesEvery, now))
@@ -267,6 +285,35 @@ public sealed class CloudExporter
                 size += x.Bytes;
             }
             Close();
+        }
+
+        if (emboRows is { Count: > 0 } || emboWindows is { Count: > 0 })
+        {
+            var rows = emboRows ?? Array.Empty<SiphonedEntry>();
+            var wins = emboWindows ?? Array.Empty<SiphonedWindow>();
+            static string T(DateTime t) => t.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+            for (int i = 0; i == 0 || i < rows.Count; i += EmboRowsChunk)
+            {
+                var part = rows.Skip(i).Take(EmboRowsChunk).ToList();
+                var last = i + EmboRowsChunk >= rows.Count;
+                var partWins = last ? wins.ToList() : new List<SiphonedWindow>();
+                var payload = new JsonObject
+                {
+                    ["rows"] = new JsonArray(part.Select(e => (JsonNode)new JsonObject
+                    {
+                        ["g"] = e.Guild, ["t"] = T(e.WhenUtc), ["p"] = e.Player, ["a"] = e.Amount
+                    }).ToArray()),
+                    ["windows"] = new JsonArray(partWins.Select(w => (JsonNode)new JsonObject
+                    {
+                        ["g"] = w.Guild, ["f"] = T(w.FromUtc), ["t"] = T(w.ToUtc)
+                    }).ToArray())
+                };
+                batches.Add(new Batch("embo", payload, $"{part.Count} filas de energía sifonada", part.Count, () =>
+                {
+                    _d.Siphoned.MarkSent(part);
+                    _d.Siphoned.MarkWindowsSent(partWins);
+                }));
+            }
         }
 
         if (est is { Count: > 0 })

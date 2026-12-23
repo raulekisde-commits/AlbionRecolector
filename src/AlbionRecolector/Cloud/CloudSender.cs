@@ -49,14 +49,14 @@ public sealed class CloudSender : ICloudSink
 
     public async Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct)
     {
-        // pestañas: con la clave personal; party y estimados: con la identidad anónima de esta instalación
-        var restricted = kind == "vaults";
+        // pestañas y energía sifonada: con la clave personal; party y estimados: con la identidad anónima de esta instalación
+        var restricted = kind is "vaults" or "embo";
         if (restricted && !_cfg.HasKey) { LastError = "no hay clave personal"; return PushResult.Rejected; }
         var body = (restricted
             ? new JsonObject { ["p_key"] = _cfg.Key, ["p_kind"] = kind, ["p_payload"] = payload.DeepClone() }
             : new JsonObject { ["p_install"] = _install.Id.ToString(), ["p_secret"] = _install.Secret, ["p_kind"] = kind, ["p_payload"] = payload.DeepClone() }
         ).ToJsonString();
-        using var req = new HttpRequestMessage(HttpMethod.Post, restricted ? _cfg.PushUrl : _cfg.PublicPushUrl)
+        using var req = new HttpRequestMessage(HttpMethod.Post, kind == "embo" ? _cfg.EmboPushUrl : restricted ? _cfg.PushUrl : _cfg.PublicPushUrl)
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json")
         };
@@ -81,7 +81,9 @@ public sealed class CloudSender : ICloudSink
             if (code == "42501" || res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return PushResult.Fatal;
             if (code == "PGRST202" || res.StatusCode == HttpStatusCode.NotFound)
             {
-                LastError = "La web todavía no tiene la función del recolector: falta correr migracion_recolector_v20.sql y migracion_recolector_v21.sql en Supabase.";
+                LastError = kind == "embo"
+                    ? "La web todavía no recibe la energía sifonada: falta correr migracion_embo_v42.sql en Supabase."
+                    : "La web todavía no tiene la función del recolector: falta correr migracion_recolector_v20.sql y migracion_recolector_v21.sql en Supabase.";
                 return PushResult.Rejected;
             }
             if (message == "rate_limit" || res.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.RequestTimeout

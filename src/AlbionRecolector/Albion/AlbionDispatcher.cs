@@ -127,7 +127,7 @@ public sealed class AlbionDispatcher
             case "GetGuildAccountLogs":
             case "GetGuildAccountLogsLargeAmount":   // el log de 7 días (el de 24 hs es el otro); mismo formato que el de 24 hs
                 var users = p.StringList(def["usuarios"]);
-                var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]), Guild.Guild);
+                var added = Siphoned.OnLogs(users, p.LongList(def["cantidades"]), p.LongList(def["fechas"]), Guild.Guild, _clock());
                 if (added is int n) Trace?.Invoke($"{def.Name} (energía sifonada): {users.Count} filas, {n} nuevas.");
                 else Trace?.Invoke($"{def.Name}: se ignora (pestaña {Siphoned.CurrentTab?.ToString() ?? "desconocida"}, listas {users.Count}/{p.LongList(def["cantidades"]).Count}/{p.LongList(def["fechas"]).Count}; " +
                                    $"parámetros: {string.Join(", ", p.Select(kv => $"{kv.Key}={kv.Value?.GetType().Name ?? "null"}"))}).");

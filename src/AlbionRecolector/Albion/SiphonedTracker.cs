@@ -7,6 +7,13 @@ public sealed record SiphonedEntry(long Ticks, string Player, long Amount, strin
     public DateTime WhenUtc => new(Math.Clamp(Ticks, DateTime.MinValue.Ticks, DateTime.MaxValue.Ticks), DateTimeKind.Utc);
 }
 
+/// <summary>Tramo del log que se vio entero: desde la fila más vieja que llegó hasta el momento en que se abrió el log (ticks UTC).</summary>
+public sealed record SiphonedWindow(string Guild, long FromTicks, long ToTicks)
+{
+    public DateTime FromUtc => new(FromTicks, DateTimeKind.Utc);
+    public DateTime ToUtc => new(ToTicks, DateTimeKind.Utc);
+}
+
 /// <summary>
 /// Log de la cuenta de la guild (ventana de la guild, pestaña de energía sifonada), como en StatisticsAnalysis:
 /// la petición GetGuildAccountLogs dice qué pestaña se abrió y la respuesta trae esa página del log
@@ -25,6 +32,16 @@ public sealed class SiphonedTracker
     private readonly List<SiphonedEntry> _entries = new();
     private int? _currentTab;
     private bool _merged;
+
+    // Para la web: filas ya mandadas y tramos vistos enteros. Una "lectura" del log son las respuestas que llegan seguidas
+    // (menos de SessionGap entre una y otra) de la misma guild. La primera respuesta es la página más nueva (el log se abre
+    // en la primera página), así que el tramo va desde la fila más vieja de todas las páginas recorridas hasta ese momento.
+    public static readonly TimeSpan SessionGap = TimeSpan.FromMinutes(3);
+    private readonly HashSet<SiphonedEntry> _sent = new();
+    private readonly List<SiphonedWindow> _pendingWindows = new();
+    private string? _sessGuild;
+    private DateTime _sessLast;
+    private long _sessFrom, _sessTo;
 
     public SiphonedTracker(int energyTab)
     {
@@ -52,7 +69,8 @@ public sealed class SiphonedTracker
     }
 
     /// <summary>Procesa una respuesta. Devuelve cuántas filas eran nuevas, o null si no era la pestaña de energía.</summary>
-    public int? OnLogs(IReadOnlyList<string> users, IReadOnlyList<long> quantities, IReadOnlyList<long> timestamps, string? guild = null)
+    public int? OnLogs(IReadOnlyList<string> users, IReadOnlyList<long> quantities, IReadOnlyList<long> timestamps, string? guild = null,
+        DateTime? nowUtc = null)
     {
         if (_currentTab != _energyTab) return null;
         // tres listas en paralelo: si no coinciden el paquete no se entiende y no se adivina (igual que SA)
@@ -67,7 +85,54 @@ public sealed class SiphonedTracker
             if (Add(new SiphonedEntry(timestamps[i], users[i].Trim(), quantities[i] / FixPointScale, guild?.Trim() ?? string.Empty))) added++;
         }
         if (added > 0 || _merged) Changed = true;
+        var g = guild?.Trim() ?? string.Empty;
+        if (nowUtc is DateTime now && g.Length > 0)
+        {
+            var oldest = timestamps.Where((t, i) => !string.IsNullOrWhiteSpace(users[i]) && quantities[i] != 0).DefaultIfEmpty(long.MaxValue).Min();
+            if (oldest != long.MaxValue) TrackWindow(g, oldest - oldest % TimeSpan.TicksPerSecond, now);
+        }
         return added;
+    }
+
+    private void TrackWindow(string guild, long oldest, DateTime now)
+    {
+        var newSession = !string.Equals(_sessGuild, guild, StringComparison.OrdinalIgnoreCase) || now - _sessLast > SessionGap;
+        if (newSession)
+        {
+            _sessGuild = guild;
+            _sessTo = now.Ticks - now.Ticks % TimeSpan.TicksPerSecond;
+            _sessFrom = oldest;
+        }
+        else
+        {
+            if (oldest >= _sessFrom) { _sessLast = now; return; } // otra página igual o más nueva: el tramo no crece
+            _sessFrom = oldest;
+            // el tramo de esta lectura que todavía no se mandó se reemplaza por el más largo
+            _pendingWindows.RemoveAll(w => w.ToTicks == _sessTo && string.Equals(w.Guild, guild, StringComparison.OrdinalIgnoreCase));
+        }
+        _sessLast = now;
+        if (_sessFrom <= _sessTo) _pendingWindows.Add(new SiphonedWindow(guild, _sessFrom, _sessTo));
+    }
+
+    /// <summary>Filas con guild que la web todavía no recibió, de los últimos maxAge (lo más viejo ya no lo usa el bot).</summary>
+    public IReadOnlyList<SiphonedEntry> PendingRows(DateTime nowUtc, TimeSpan maxAge)
+    {
+        var min = (nowUtc - maxAge).Ticks;
+        return _entries.Where(e => e.Guild.Length > 0 && e.Ticks >= min && e.Ticks <= nowUtc.Ticks + TimeSpan.TicksPerMinute * 10 && !_sent.Contains(e))
+                       .OrderBy(e => e.Ticks).ToList();
+    }
+
+    public void MarkSent(IEnumerable<SiphonedEntry> rows)
+    {
+        foreach (var r in rows) _sent.Add(r);
+    }
+
+    /// <summary>Tramos vistos enteros que la web todavía no recibió.</summary>
+    public IReadOnlyList<SiphonedWindow> PendingWindows() => _pendingWindows.ToList();
+
+    public void MarkWindowsSent(IEnumerable<SiphonedWindow> windows)
+    {
+        foreach (var w in windows) _pendingWindows.Remove(w);
     }
 
     private bool Add(SiphonedEntry e)

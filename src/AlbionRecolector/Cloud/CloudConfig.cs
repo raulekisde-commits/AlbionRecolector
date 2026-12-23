@@ -40,6 +40,9 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
     public string PushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_push";
 
     /// <summary>Endpoint de los datos públicos (estimados y party): se identifica con el id y secreto de esta instalación.</summary>
+    /// <summary>Filas y tramos del log de energía sifonada (clave personal, migración v42 de la web).</summary>
+    public string EmboPushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_embo_push";
+
     public string PublicPushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_pub_push";
 
     public static CloudConfig? FromLink(string? link, out string error)
