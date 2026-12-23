@@ -154,7 +154,7 @@ public sealed class CtaSync
                 _finalDone = false; _lastParty = null; _lastLootPush = now;
                 _presenceList = -1; _presenceOff = false; _presenceFinal = false;
                 _party.Ok(); _loot.Ok(); _presence.Ok();
-                if (cta.Phase == ActiveCta.Signups) _log("Hay un CTA con la inscripción abierta en la web. El log de CTA arranca cuando cierre la inscripción.");
+                if (cta.Phase == ActiveCta.Signups) _log("Hay un CTA con la inscripción abierta en la web. Se mandan los conectados de la guild; el log de CTA arranca cuando cierre la inscripción.");
             }
             _current.Cta = cta;
 
@@ -275,12 +275,12 @@ public sealed class CtaSync
     }
 
     /// <summary>
-    /// Conexiones de la guild mientras el CTA está cerrado y sin terminar (y una última vez al terminar): primero el estado
+    /// Conexiones de la guild desde que se abre la inscripción hasta que termina el CTA (y una última vez al terminar): primero el estado
     /// de todos (si llegó la lista al entrar con el personaje) y después cada conexión / desconexión.
     /// </summary>
     private async Task SyncPresenceAsync(ActiveCta cta, DateTime now, CancellationToken ct)
     {
-        if (_presenceOff || cta.Phase == ActiveCta.Signups || (cta.Phase == ActiveCta.Ended && _presenceFinal)) return;
+        if (_presenceOff || (cta.Phase == ActiveCta.Ended && _presenceFinal)) return;
 
         string? guild; int listVersion; IReadOnlyList<PresenceChange> full, pending; int last;
         lock (_d.Sync)
