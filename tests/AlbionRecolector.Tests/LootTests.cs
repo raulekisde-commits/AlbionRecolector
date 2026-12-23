@@ -169,23 +169,23 @@ public class LootTests
     }
 
     [Fact]
-    public async Task Manda_los_conectados_al_cerrar_la_inscripcion_y_despues_cada_cambio()
+    public async Task Manda_los_conectados_desde_la_inscripcion_y_despues_cada_cambio()
     {
         var r = new Rig();
         var api = new FakeApi { Active = new ActiveCta(ActiveCta.Signups, "g1", 7, T0) };
         var sync = new CtaSync(r.D, api, _ => { }, () => r.Now);
         GuildList(r, "Smogged", new[] { "A", "B" }, new[] { true, false });
 
-        await sync.TickAsync(default);
-        Assert.Empty(api.Presence);                // en inscripciones no se manda
-
-        api.Active = api.Active with { Phase = ActiveCta.Running };
-        r.Now = T0.AddMinutes(2);
-        await sync.TickAsync(default);
+        await sync.TickAsync(default);              // con la inscripción abierta ya se manda (skippers momentáneos)
         var first = Assert.Single(api.Presence);
         Assert.True(first.Full);
         Assert.Equal("Smogged", first.Guild);
         Assert.Equal(2, first.Rows.Count);
+
+        api.Active = api.Active with { Phase = ActiveCta.Running };
+        r.Now = T0.AddMinutes(2);
+        await sync.TickAsync(default);
+        Assert.Single(api.Presence);               // al cerrar no se repite la lista
 
         MemberUpdated(r, "B", true);
         r.Now = T0.AddMinutes(4);

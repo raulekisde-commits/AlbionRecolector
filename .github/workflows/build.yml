@@ -22,7 +22,11 @@ jobs:
       - name: Armar el .exe (un solo archivo, se abre con doble clic; no necesita .NET instalado, sí Npcap)
         run: dotnet publish src/AlbionRecolector/AlbionRecolector.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
 
+      # En los PR solo se prueba y se arma: el .exe se sube con push a main o a mano (Run workflow), y dura 7 días,
+      # para no llenar la cuota de artefactos de GitHub (con la cuota llena la subida falla y el PR queda en rojo).
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: albion-recolector-win-x64
           path: publish/
+          retention-days: 7
