@@ -25,6 +25,10 @@ La ventana se llama «Recolector de Smogg». La primera vez abre sola la web par
 abierto la tecla **L** vuelve a vincular (lo mismo que `--login`). `protocol-map.json` va adentro del .exe y es el que se
 usa siempre; para probar con otro: `--protocol-map archivo`.
 
+**Actualizar:** al abrir avisa si hay un Release más nuevo; la tecla **U** (o `--actualizar`) baja el `AlbionRecolector.exe`
+del último Release, comprueba tamaño y SHA-256, reemplaza el mismo archivo (misma carpeta y nombre) y lo vuelve a abrir.
+Necesita que el repo sea público (si no, GitHub no deja bajar los Releases sin cuenta).
+
 ## Compilar y probar
 ```
 dotnet test

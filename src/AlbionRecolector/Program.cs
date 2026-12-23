@@ -19,6 +19,7 @@ public static class Program
         Lo normal es abrirlo con doble clic: no hace falta ningún otro archivo ni el cmd.
         La primera vez se abre solo la web para vincularlo con tu Discord. Con el programa abierto:
           L         vincular (o volver a vincular) con Discord
+          U         actualizar a la última versión (al abrir avisa si hay una)
           A         mostrar las teclas
           Ctrl+C    salir (manda y guarda lo último)
 
@@ -45,6 +46,8 @@ public static class Program
           AlbionRecolector --nube ENLACE      guarda otro enlace (SMGR1.…, lo da la web en Pestañas y recolector → Recolector en la nube),
                                               por ejemplo el de clave personal para mandar también las pestañas del banco.
                                               Sin esto ya manda la party y los estimados al enlace público que trae de fábrica.
+          AlbionRecolector --actualizar       lo mismo que la tecla U: baja el último Release de GitHub, reemplaza este mismo .exe
+                                              (misma carpeta y nombre, sin copias) y lo vuelve a abrir.
           AlbionRecolector --login            lo mismo que la tecla L: abre la web, entrás con Discord, tocás «Vincular recolector» y
                                               listo: guarda tu clave solo (con la clave personal si tu cuenta es de staff; si no, el
                                               enlace público). Usá --web URL si la web está en otra dirección.
@@ -119,6 +122,27 @@ public static class Program
         }
 
         ConsoleUi.Banner(Version);
+
+        var updateLog = Tagged("Versión");
+        var exePath = Updater.ExePath;
+        if (exePath != null) Updater.CleanUp(exePath);   // el .exe viejo de la última actualización
+
+        if (opts.Update)
+        {
+            if (exePath == null) { updateLog("Solo se puede actualizar el AlbionRecolector.exe publicado."); return 1; }
+            using var cancel = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
+            var latest = await Updater.LatestAsync(updateLog, cancel.Token);
+            if (latest == null) { updateLog("No se pudo saber cuál es la última versión."); return 1; }
+            if (latest.Version <= Updater.Current) { updateLog($"Ya tenés la última versión (v{Version})."); return 0; }
+            updateLog($"Bajando {latest.Tag} ({latest.Size / 1_048_576.0:N1} MB)…");
+            var file = await Updater.DownloadAsync(latest, exePath, updateLog, cancel.Token);
+            if (file == null) return 1;
+            if (!Updater.Swap(exePath, file, out var swapErr)) { updateLog($"No se pudo reemplazar el .exe ({swapErr}): no se cambió nada."); return 1; }
+            updateLog($"Actualizado a {latest.Tag}. Se abre la versión nueva.");
+            Updater.Relaunch(exePath, args);
+            return 0;
+        }
 
         if (opts.Login)
         {
@@ -315,7 +339,29 @@ public static class Program
         }
         void ShowKeys()
         {
-            ConsoleUi.Log("Teclas", "L = vincular con Discord   ·   A = ayuda   ·   Ctrl+C = salir", ConsoleUi.Kind.Key);
+            ConsoleUi.Log("Teclas", "L = vincular con Discord   ·   U = actualizar   ·   A = ayuda   ·   Ctrl+C = salir", ConsoleUi.Kind.Key);
+        }
+
+        // U: baja el último Release, cierra mandando y guardando todo como con Ctrl+C, reemplaza este .exe y abre el nuevo
+        Updater.Release? available = null;
+        string? updateReady = null;
+        Task? updating = null;
+        void StartUpdate()
+        {
+            if (updating is { IsCompleted: false }) { updateLog("Ya se está actualizando…"); return; }
+            if (exePath == null) { updateLog("Solo se puede actualizar el AlbionRecolector.exe publicado."); return; }
+            updating = Task.Run(async () =>
+            {
+                var latest = await Updater.LatestAsync(updateLog, stop.Token) ?? available;
+                if (latest == null) { updateLog("No se pudo saber cuál es la última versión."); return; }
+                if (latest.Version <= Updater.Current) { updateLog($"Ya tenés la última versión (v{Version})."); return; }
+                updateLog($"Bajando {latest.Tag} ({latest.Size / 1_048_576.0:N1} MB)… el recolector sigue funcionando mientras.");
+                var file = await Updater.DownloadAsync(latest, exePath, updateLog, stop.Token);
+                if (file == null) return;
+                updateLog($"{latest.Tag} lista: se cierra esta versión (manda y guarda lo último) y se abre la nueva.");
+                Volatile.Write(ref updateReady, file);
+                stop.Cancel();
+            });
         }
         if (interactive)
         {
@@ -330,6 +376,7 @@ public static class Program
                         switch (char.ToUpperInvariant(Console.ReadKey(true).KeyChar))
                         {
                             case 'L': StartLinking(); break;
+                            case 'U': StartUpdate(); break;
                             case 'A': case 'H': case '?': ShowKeys(); break;
                         }
                     }
@@ -337,6 +384,17 @@ public static class Program
                     catch (InvalidOperationException) { break; }   // sin consola de verdad: no hay teclas
                 }
             });
+            // al abrir, se fija si hay una versión nueva (sin frenar nada; si no hay internet o el repo es privado, no dice nada)
+            if (exePath != null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    var latest = await Updater.LatestAsync(Detail, stop.Token);
+                    if (latest == null || latest.Version <= Updater.Current) return;
+                    available = latest;
+                    ConsoleUi.Highlight("Versión", $"Hay una versión nueva: {latest.Tag} (tenés v{Version}). Tocá U para actualizar.", ConsoleUi.Kind.Key);
+                });
+            }
             // primera vez (nunca se vinculó ni se guardó un enlace): se abre solo el login con Discord
             if (!opts.NoCloud && opts.CloudLink == null && !File.Exists(CloudConfig.DefaultPath))
             {
@@ -463,6 +521,17 @@ public static class Program
             ReportWritten(exporter.Flush(closing: true), party, dispatcher.Siphoned, gameLog, Detail); // saca del disco lo que se acaba de mandar
         }
         finished.Set();
+        if (Volatile.Read(ref updateReady) is { } downloaded && exePath != null)
+        {
+            if (Updater.Swap(exePath, downloaded, out var swapErr))
+            {
+                Updater.Relaunch(exePath, args);
+                return 0;
+            }
+            updateLog($"No se pudo reemplazar el .exe ({swapErr}): sigue la versión de antes. Abrilo de nuevo.");
+            Updater.CleanUp(exePath);
+            return 1;
+        }
         return 0;
     }
 
@@ -517,6 +586,7 @@ public static class Program
         public bool ProbeCloud { get; private set; }
         public bool CloudRemove { get; private set; }
         public bool Login { get; private set; }
+        public bool Update { get; private set; }
         public string? WebUrl { get; private set; }
 
         public static Options Parse(string[] args)
@@ -542,6 +612,7 @@ public static class Program
                     case "--sin-publico": o.NoPublic = true; break;
                     case "--probar-nube": o.ProbeCloud = true; break;
                     case "--login": o.Login = true; break;
+                    case "--actualizar": o.Update = true; break;
                     case "--web": o.WebUrl = Next(); break;
                     case "--nube-quitar": o.CloudRemove = true; break;
                     default: o.ShowHelp = true; break;
