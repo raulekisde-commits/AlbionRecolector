@@ -37,7 +37,8 @@ se manda lo que falte. Con `--carpeta %USERPROFILE%\Smogg-SA` se guarda todo com
   al mapa: aparece cuando te cambiás alguna pieza o te inspeccionás a vos mismo (igual que en StatisticsAnalysis). El número de ítem se traduce con `items.txt` de ao-bin-dumps.
 - **Estimados**: cada `New*Item` trae el estimado por unidad en plata × 10000. Calidad: en `NewEquipmentItem`
   llega 1..5 (se guarda 0..4, como StatisticsAnalysis); el resto va sin calidad (-1).
-- **Pestañas**: `BankVaultInfo` / `GuildVaultInfo` traen el lugar (`guid@número de mapa`) y la lista de pestañas;
+- **Pestañas**: `BankVaultInfo` / `GuildVaultInfo` traen el lugar (en un banco de ciudad, `guid@número de mapa`; en un HO o una isla falta
+  confirmar el formato, por eso se manda también el texto crudo, `Raw`) y la lista de pestañas;
   al abrir una llegan los ítems (`New*Item`, con id de objeto) y `AttachItemContainer` con el id de cada casillero.
 
 ## Uso
@@ -76,6 +77,7 @@ Cómo se cuidan las limitaciones:
 | Pestañas del banco | Solo con clave personal (hash en la base, revocable). La función rechaza party/estimados con esa clave y los públicos no pueden escribir pestañas. |
 | Tamaño (`EstimatedMarketValues` ~440 KB) | Solo se manda un estimado nuevo o con otro valor (el mismo valor, recién a las 6 h, para refrescar la fecha); la primera vez, lotes de 1500 ítems (~100 KB). |
 | Tamaño de las pestañas (`recolector_push` corta en 600 KB por envío) | Lotes de hasta 20 pestañas y ~300 KB. La web junta pestaña por pestaña. Una pestaña abierta de nuevo sin cambios no se repite (salvo pasada 1 h). |
+| Pestañas que no interesan | Antes de mandar se pregunta qué pestañas se siguen (`recolector_track`, migración v44). Las demás van una sola vez y sin ítems (`Head`): nombre, lugar y si es personal. Los estimados de lo que se vio salen igual. Si agregan una en la web, a los 10 min como mucho se manda entera. |
 | Cantidad de envíos | Party solo con un CTA en curso en la web (inscripción cerrada y sin terminar) y cada 5 s como mucho, pestañas cada 10 s, estimados cada 30 s, un lote cada 2 s. |
 | Sin conexión / web ocupada | Reintento con espera creciente (5 s … 5 min), por separado para party, pestañas y estimados (si falla uno, los otros siguen). Lo pendiente se recalcula, no se pierde nada. El mismo error se muestra una vez; los repetidos, con `--detalle`. |
 | Clave personal revocada | Se avisa una vez y dejan de mandarse las pestañas; la party y los estimados siguen. |

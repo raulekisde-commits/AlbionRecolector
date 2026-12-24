@@ -66,7 +66,7 @@ Usar la skill `albion-sync-protocolo-red` (`.claude/skills/`). Lee `protocol-map
   código de lo que corre la gente no queda en git (pasó con la versión "loot WB").
 
 ## Contratos con la web
-- RPC que usa hoy: `recolector_pub_push`, `recolector_push`, `recolector_pub_cta_active`, `recolector_pub_cta_party`,
+- RPC que usa hoy: `recolector_pub_push`, `recolector_push`, `recolector_track` (qué pestañas se siguen, clave personal, migración v44), `recolector_pub_cta_active`, `recolector_pub_cta_party`,
   `recolector_pub_cta_loot_push`, `recolector_pub_cta_presence_push` (conectados durante el CTA, migración v34), `recolector_embo_push` (energía sifonada, clave personal, migración v42). Firmas en `API-CONTRACTS.md` del ecosistema. Las dos `*_cta_active/party` no tienen
   migración en `smogg-web-stock`: leer su definición en la base antes de cambiar lo que se manda.
 - Archivos de la carpeta (temporal o `--carpeta`): mismo formato que `smogg-sa`; no cambiar campos existentes, solo agregar.

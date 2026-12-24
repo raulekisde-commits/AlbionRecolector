@@ -37,6 +37,7 @@ public sealed record CloudConfig(string Url, string AnonKey, string Key)
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AlbionRecolector", "nube.json");
 
     /// <summary>Endpoint de la función que recibe los datos.</summary>
+    public string TrackUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_track";
     public string PushUrl => Url.TrimEnd('/') + "/rest/v1/rpc/recolector_push";
 
     /// <summary>Endpoint de los datos públicos (estimados y party): se identifica con el id y secreto de esta instalación.</summary>

@@ -52,6 +52,12 @@ public sealed class SmoggFolder
         public string Location { get; set; } = string.Empty;
         public string MainLocationIndex { get; set; } = string.Empty;
         public int MapType { get; set; }
+
+        /// <summary>Extras de AlbionRecolector: tipo de lugar (ho, isla, ciudad), mapa y texto del juego; sin el campo, no se sabe.</summary>
+        public string? Kind { get; set; }
+        public string? MapId { get; set; }
+        public string? MapName { get; set; }
+        public string? Raw { get; set; }
         public List<VaultContainerDto> VaultContainer { get; set; } = new();
     }
 
@@ -68,6 +74,10 @@ public sealed class SmoggFolder
 
         /// <summary>Extra de AlbionRecolector (la web lo ignora): true = cofre de la guild, false = banco; sin el campo, no se sabe.</summary>
         public bool? IsGuild { get; set; }
+
+        /// <summary>Solo en los envíos: true = la web no sigue esta pestaña y van sus datos sin los ítems (Slots = cuántos casilleros tiene).</summary>
+        public bool? Head { get; set; }
+        public int? Slots { get; set; }
     }
 
     public sealed class ContainerItemDto
@@ -116,6 +126,10 @@ public sealed class SmoggFolder
         Location = v.Location,
         MainLocationIndex = v.ClusterIndex,
         MapType = v.MapType,
+        Kind = v.Kind,
+        MapId = v.MapId,
+        MapName = v.MapName,
+        Raw = v.Raw,
         VaultContainer = v.Tabs.Select(t =>
         {
             // si se está terminando de identificar, se guarda la última versión completa
@@ -188,6 +202,7 @@ public sealed class SmoggFolder
             if (string.IsNullOrEmpty(key)) continue;
             var vault = vaults.GetOrAddVault(key, v.Location);
             vault.MapType = v.MapType;
+            (vault.Kind, vault.MapId, vault.MapName, vault.Raw) = (v.Kind, v.MapId, v.MapName, v.Raw);
             foreach (var c in v.VaultContainer)
             {
                 if (vault.Tabs.Any(t => t.Guid == c.Guid)) continue;
