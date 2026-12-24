@@ -17,6 +17,8 @@ namespace AlbionRecolector.Cloud;
 ///  - vaults:  pestañas del banco / cofre con contenido nuevo, en lotes de hasta 20 pestañas y ~300 KB (la web corta en 600 KB
 ///             por envío y junta pestaña por pestaña, así que partir no pierde nada). Si se vuelve a abrir una pestaña igual,
 ///             no se manda de nuevo (salvo que haga más de 1 h, para refrescar la fecha). Como mucho cada 10 s.
+///             Solo se mandan enteras las pestañas agregadas en la web (recolector_track, migración v44); de las demás va una vez el
+///             nombre, el lugar y si es personal, sin los ítems. Si no se pudo saber cuáles se siguen, va todo y la web descarta.
 ///  - embo:    filas del log de energía sifonada (con guild, de los últimos EmboMaxAge) que la web no recibió, y los tramos del log
 ///             vistos enteros (SiphonedTracker.PendingWindows). Lotes de EmboRowsChunk filas; los tramos van en el último. Cada 10 s.
 ///             Va a recolector_embo_push (migración v42); el bot las carga al balance y pide en el encargo solo lo que falta.
@@ -48,6 +50,8 @@ public sealed class CloudExporter
     public static readonly TimeSpan VaultRefresh = TimeSpan.FromHours(1);
     /// <summary>Un estimado con el mismo valor se vuelve a mandar recién pasado este tiempo (solo para refrescar la fecha).</summary>
     public static readonly TimeSpan EstimateRefresh = TimeSpan.FromHours(6);
+    /// <summary>Cada cuánto se vuelve a preguntar qué pestañas se siguen, aunque no se haya abierto ninguna.</summary>
+    public static readonly TimeSpan TrackEvery = TimeSpan.FromMinutes(10);
     /// <summary>La web acepta como mucho 30 envíos por minuto por clave: un lote cada 2 s.</summary>
     public static readonly TimeSpan BetweenBatches = TimeSpan.FromSeconds(2);
 
@@ -61,6 +65,8 @@ public sealed class CloudExporter
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     private string? _sentParty;
+    private IReadOnlySet<string>? _tracked;
+    private DateTime _trackedAt = DateTime.MinValue;
     private readonly Dictionary<string, DateTime> _lastSent = new();
     private readonly Dictionary<string, int> _failures = new();
     private readonly Dictionary<string, DateTime> _nextTry = new();
@@ -118,6 +124,7 @@ public sealed class CloudExporter
         LastSummary = new(false, 0, 0);
         if (Disabled) return 0;
 
+        await RefreshTrackedAsync(now, ct);
         var batches = Collect(now);
         var sent = 0;
         var failedKinds = new HashSet<string>();
@@ -174,6 +181,24 @@ public sealed class CloudExporter
         return sent;
     }
 
+    private static string TrackKey(Vault v, VaultTab t) => v.ClusterIndex + "|" + t.Guid.ToString("D");
+
+    /// <summary>Pregunta qué pestañas se siguen antes de mandar una recién abierta, y cada TrackEvery por si agregaron otra.</summary>
+    private async Task RefreshTrackedAsync(DateTime now, CancellationToken ct)
+    {
+        if (!_sink.CanSendVaults || VaultsDisabled || !Due("vaults", VaultsEvery, now)) return;
+        bool ask;
+        lock (_d.Sync)
+        {
+            var seen = _d.Vaults.Vaults.SelectMany(v => v.Tabs).Where(t => t.LastUpdate != DateTime.MinValue).ToList();
+            ask = seen.Count > 0 && (now - _trackedAt >= TrackEvery || (now - _trackedAt >= VaultsEvery && seen.Any(t => t.LastUpdate >= _trackedAt)));
+        }
+        if (!ask) return;
+        var tracked = await _sink.TrackedAsync(ct);
+        _trackedAt = now;
+        if (tracked != null) _tracked = tracked;   // si falló, vale la lista anterior
+    }
+
     /// <summary>
     /// Los estimados se mandan solos todo el tiempo: su primer aviso (error o recuperación) se muestra y los siguientes
     /// quedan solo con --detalle, para no llenar la consola. Las pestañas y la party se avisan siempre.
@@ -221,10 +246,11 @@ public sealed class CloudExporter
                 {
                     foreach (var t in v.Tabs)
                     {
-                        if (!NeedsSend(t, now, out var key)) continue;
-                        var one = new Vault { ClusterIndex = v.ClusterIndex, Location = v.Location, MapType = v.MapType };
+                        t.HeadOnly = _tracked != null && !_tracked.Contains(TrackKey(v, t));
+                        if (!NeedsSend(v, t, now, out var key)) continue;
+                        var one = v.CopyWithoutTabs();
                         one.Tabs.Add(t);
-                        var bytes = JsonSerializer.SerializeToUtf8Bytes(SmoggFolder.ToDto(new[] { one }), Json).Length;
+                        var bytes = JsonSerializer.SerializeToUtf8Bytes(ToPayload(new[] { one }), Json).Length;
                         tabs.Add((v, t, key, bytes));
                     }
                 }
@@ -263,16 +289,22 @@ public sealed class CloudExporter
                 var part = group.ToList();
                 var vaults = part.GroupBy(x => x.Vault).Select(g =>
                 {
-                    var copy = new Vault { ClusterIndex = g.Key.ClusterIndex, Location = g.Key.Location, MapType = g.Key.MapType };
+                    var copy = g.Key.CopyWithoutTabs();
                     copy.Tabs.AddRange(g.Select(x => x.Tab));
                     return copy;
                 }).ToList();
-                var payload = new JsonObject { ["vaults"] = JsonSerializer.SerializeToNode(SmoggFolder.ToDto(vaults), Json) };
+                var payload = new JsonObject { ["vaults"] = JsonSerializer.SerializeToNode(ToPayload(vaults), Json) };
                 // se anota lo que se mandó (no lo que haya ahora: si la pestaña cambió mientras tanto, se vuelve a mandar)
-                var marks = part.Select(x => (x.Tab, x.Key, x.Tab.LastUpdate)).ToList();
-                batches.Add(new Batch("vaults", payload, $"{part.Count} pestaña{(part.Count == 1 ? "" : "s")}", part.Count, () =>
+                var marks = part.Select(x => (x.Tab, x.Key, x.Tab.LastUpdate, x.Tab.HeadOnly)).ToList();
+                var full = marks.Count(m => !m.HeadOnly);   // en la consola se cuentan solo las que van con ítems
+                batches.Add(new Batch("vaults", payload, $"{part.Count} pestaña{(part.Count == 1 ? "" : "s")}", full, () =>
                 {
-                    foreach (var (t, key, upd) in marks) { t.SentContent = key; t.SentUpdate = upd; }
+                    foreach (var (t, key, upd, head) in marks)
+                    {
+                        // si después la agregan en la web, tiene que ir entera aunque no haya cambiado
+                        if (head) { t.SentHead = key; t.SentContent = null; }
+                        else { t.SentContent = key; t.SentUpdate = upd; t.SentHead = null; }
+                    }
                     _d.Vaults.Changed = true; // para que SmoggExporter las saque del disco
                 }));
                 group.Clear();
@@ -350,17 +382,42 @@ public sealed class CloudExporter
     }
 
     /// <summary>La pestaña tiene contenido que la web no tiene (o lo tiene, pero con fecha de hace más de VaultRefresh).</summary>
-    private static bool NeedsSend(VaultTab t, DateTime now, out int key)
+    private static bool NeedsSend(Vault v, VaultTab t, DateTime now, out int key)
     {
         key = 0;
         if (t.LastUpdate == DateTime.MinValue || t.PendingSlots != null) return false;
+        if (t.HeadOnly)
+        {
+            key = HashCode.Combine(t.Name, t.Icon, t.IsGuild, v.Kind, v.MapId, v.Raw);
+            return t.SentHead != key;
+        }
         key = t.ContentKey();
         if (t.SentContent != key) return true;
         return t.LastUpdate > t.SentUpdate && t.LastUpdate - t.SentUpdate >= VaultRefresh;
     }
 
-    /// <summary>true si la web ya tiene esta pestaña tal como está (SmoggExporter la saca del disco).</summary>
+    /// <summary>Las pestañas en el formato de la web; las que no se siguen van sin ítems ni valor.</summary>
+    private static List<SmoggFolder.VaultDto> ToPayload(IReadOnlyList<Vault> vaults)
+    {
+        var dto = SmoggFolder.ToDto(vaults);
+        for (int i = 0; i < dto.Count; i++)
+        {
+            for (int j = 0; j < dto[i].VaultContainer.Count; j++)
+            {
+                if (!vaults[i].Tabs[j].HeadOnly) continue;
+                var c = dto[i].VaultContainer[j];
+                c.Head = true;
+                c.Slots = c.Items.Count;
+                c.Items = new();
+                c.EstimatedSilver = null;
+            }
+        }
+        return dto;
+    }
+
+    /// <summary>true si la web ya tiene esta pestaña tal como está, o no la sigue y ya sabe que existe (SmoggExporter la saca del disco).</summary>
     public static bool AlreadySent(VaultTab t) =>
-        t.LastUpdate != DateTime.MinValue && t.PendingSlots == null && t.SentContent == t.ContentKey()
+        (t.HeadOnly && t.SentHead != null && t.PendingSlots == null)
+        || t.LastUpdate != DateTime.MinValue && t.PendingSlots == null && t.SentContent == t.ContentKey()
         && (t.LastUpdate <= t.SentUpdate || t.LastUpdate - t.SentUpdate < VaultRefresh);
 }

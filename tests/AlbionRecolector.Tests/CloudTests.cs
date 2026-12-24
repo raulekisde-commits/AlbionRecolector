@@ -23,6 +23,10 @@ public class CloudTests
         public string LastError { get; private set; } = string.Empty;
         public bool CanSendVaults { get; set; }
         public string FailText { get; set; } = "HTTP 500";
+        public HashSet<string>? Tracked { get; set; }
+        public int TrackCalls { get; private set; }
+
+        public Task<IReadOnlySet<string>?> TrackedAsync(CancellationToken ct) { TrackCalls++; return Task.FromResult<IReadOnlySet<string>?>(Tracked); }
 
         public Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct)
         {
@@ -79,6 +83,74 @@ public class CloudTests
         var items = sink.Pushed[^1].Payload["items"]!.AsObject();
         Assert.Single(items);
         Assert.Equal(99_999, items["T4_ITEM00003"]!["1"]![1]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task Las_pestanas_que_la_web_no_sigue_van_una_vez_y_sin_items()
+    {
+        var (d, cloud, sink, advance) = Setup();
+        sink.CanSendVaults = true;
+        var vault = d.Vaults.GetOrAddVault("ho-1");
+        VaultTab Tab(string name, bool guild) => new() { Guid = Guid.NewGuid(), Name = name, IsGuild = guild, LastUpdate = T0, Items = new() { new SlotItem(300, 7), new SlotItem(0, 0) } };
+        var shop = Tab("4-Guild Shop", true); var loot = Tab("Loot 1", true); var bank = Tab("Bank", false);
+        vault.Tabs.AddRange(new[] { shop, loot, bank });
+        sink.Tracked = new() { "ho-1|" + shop.Guid };
+        d.Items.SetEstimate("T4_ITEM1", 1, new Estimate(10_000, T0));
+
+        await cloud.FlushAsync(default);
+        Assert.Equal(1, cloud.LastSummary.Tabs);
+        Assert.Contains(sink.Pushed, p => p.Kind == "est");                       // los estimados van igual
+        var sent = sink.Pushed.Single(p => p.Kind == "vaults").Payload["vaults"]![0]!["VaultContainer"]!.AsArray();
+        Assert.Equal(3, sent.Count);
+        Assert.Equal(2, sent[0]!["Items"]!.AsArray().Count);
+        Assert.Null(sent[0]!["Head"]);
+        foreach (var x in new[] { sent[1]!, sent[2]! })
+        {
+            Assert.True(x["Head"]!.GetValue<bool>());
+            Assert.Empty(x["Items"]!.AsArray());
+            Assert.Equal(2, x["Slots"]!.GetValue<int>());
+        }
+        Assert.False(sent[2]!["IsGuild"]!.GetValue<bool>());
+        Assert.All(vault.Tabs, t => Assert.True(CloudExporter.AlreadySent(t)));
+
+        // cambia el contenido de una que no se sigue: no se manda nada
+        advance(TimeSpan.FromMinutes(1)); sink.Pushed.Clear();
+        loot.Items[0] = new SlotItem(301, 9); loot.LastUpdate = T0.AddMinutes(1);
+        await cloud.FlushAsync(default);
+        Assert.Empty(sink.Pushed);
+
+        // la agregan en la web: va entera, sin tener que abrirla de nuevo
+        sink.Tracked.Add("ho-1|" + loot.Guid);
+        advance(CloudExporter.TrackEvery);
+        await cloud.FlushAsync(default);
+        var one = Assert.Single(sink.Pushed.Single().Payload["vaults"]![0]!["VaultContainer"]!.AsArray());
+        Assert.Equal("Loot 1", one!["Name"]!.GetValue<string>());
+        Assert.Equal(301, one["Items"]![0]!["I"]!.GetValue<int>());
+
+        // sin cambios se pregunta como mucho cada TrackEvery
+        var calls = sink.TrackCalls;
+        advance(TimeSpan.FromMinutes(1)); await cloud.FlushAsync(default);
+        Assert.Equal(calls, sink.TrackCalls);
+    }
+
+    private sealed class World : IGameData
+    {
+        public string? ItemName(int index) => null;
+        public string? LocationName(string c) => c switch { "0347" => "Deathwisp Bog", "3007" => "Bank of Martlock", _ => null };
+    }
+
+    [Theory]
+    [InlineData("6466931c-65a1-4c5d-870b-8724cf2611dc@3007", "ciudad", "Bank of Martlock")]
+    [InlineData("@HIDEOUT@0347@91b562f5-ca6f-4df6-afb3-3b2b85db89b1", "ho", "Deathwisp Bog")]
+    [InlineData("@ISLAND@91b562f5-ca6f-4df6-afb3-3b2b85db89b1", "isla", null)]
+    [InlineData("6466931c-65a1-4c5d-870b-8724cf2611dc@91b562f5-ca6f-4df6-afb3-3b2b85db89b1", null, null)]   // no lo dice: no se adivina
+    public void Tipo_y_mapa_del_lugar(string raw, string? kind, string? map)
+    {
+        var game = new World(); var v = new VaultTracker(game, new ItemTracker(game));
+        v.OnVaultInfo(raw, new[] { Guid.NewGuid() }, new[] { "A" }, new[] { "" }, guild: true);
+        Assert.Equal(kind, v.Vaults[0].Kind);
+        Assert.Equal(map, v.Vaults[0].MapName);
+        Assert.Equal(raw, v.Vaults[0].Raw);
     }
 
     [Fact]

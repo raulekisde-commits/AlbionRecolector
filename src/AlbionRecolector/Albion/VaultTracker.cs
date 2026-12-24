@@ -32,6 +32,12 @@ public sealed class VaultTab
     /// <summary>LastUpdate de la versión que ya aceptó la web.</summary>
     public DateTime SentUpdate { get; set; } = DateTime.MinValue;
 
+    /// <summary>La web no sigue esta pestaña: se mandan solo sus datos (nombre, lugar, si es personal), sin los ítems.</summary>
+    public bool HeadOnly { get; set; }
+
+    /// <summary>Huella de los datos (sin ítems) que ya aceptó la web de una pestaña que no se sigue; null = nunca se mandaron.</summary>
+    public int? SentHead { get; set; }
+
     /// <summary>Huella del contenido actual: si es igual a <see cref="SentContent"/>, la web ya tiene lo mismo.</summary>
     public int ContentKey()
     {
@@ -51,6 +57,21 @@ public sealed class Vault
     public required string ClusterIndex { get; init; }
     public string Location { get; set; } = string.Empty;
     public int MapType { get; set; }
+
+    /// <summary>"ho", "isla" o "ciudad"; null si el juego no lo dice.</summary>
+    public string? Kind { get; set; }
+    /// <summary>Número y nombre del mapa donde está (0347, Deathwisp Bog); null si no se sabe.</summary>
+    public string? MapId { get; set; }
+    public string? MapName { get; set; }
+    /// <summary>El texto del lugar tal como lo manda el juego.</summary>
+    public string? Raw { get; set; }
+
+    /// <summary>El mismo lugar sin sus pestañas (para armar los envíos y los archivos).</summary>
+    public Vault CopyWithoutTabs() => new()
+    {
+        ClusterIndex = ClusterIndex, Location = Location, MapType = MapType, Kind = Kind, MapId = MapId, MapName = MapName, Raw = Raw
+    };
+
     public List<VaultTab> Tabs { get; } = new();
 }
 
@@ -110,6 +131,7 @@ public sealed class VaultTracker
         if (string.IsNullOrEmpty(locationString)) return;
         var vault = GetOrAddVault(ClusterOf(locationString));
         _current = vault;
+        SetPlace(vault, locationString);
 
         // la lista que manda el juego es la verdad: se quitan las pestañas de ese tipo que ya no existen
         var keep = new HashSet<Guid>(guids);
@@ -134,6 +156,26 @@ public sealed class VaultTracker
         vault.Tabs.Clear();
         vault.Tabs.AddRange(ordered);
         Changed = true;
+    }
+
+    /// <summary>
+    /// Tipo y mapa del lugar, buscados en todo el texto que manda el juego (partes separadas por "@"). Lo que no aparece queda en
+    /// null: no se adivina. El texto crudo también se guarda, para poder ajustar esto si el juego usa otro formato.
+    /// </summary>
+    private void SetPlace(Vault vault, string raw)
+    {
+        vault.Raw = raw;
+        foreach (var part in raw.Split('@', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part.Contains("HIDEOUT", StringComparison.OrdinalIgnoreCase)) vault.Kind = "ho";
+            else if (part.Contains("ISLAND", StringComparison.OrdinalIgnoreCase)) vault.Kind = "isla";
+            else if (!Guid.TryParse(part, out _) && _game.LocationName(part) is string name)
+            {
+                vault.MapId = part;
+                vault.MapName = name;
+            }
+        }
+        if (vault.Kind == null && vault.MapName?.StartsWith("Bank of ", StringComparison.Ordinal) == true) vault.Kind = "ciudad";
     }
 
     public void OnAttachContainer(Guid tabGuid, IReadOnlyList<long> slotObjectIds, DateTime nowUtc)

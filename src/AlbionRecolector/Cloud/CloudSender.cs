@@ -24,6 +24,8 @@ public interface ICloudSink
     /// <summary>Hay clave personal: se pueden mandar las pestañas del banco (datos restringidos).</summary>
     bool CanSendVaults { get; }
     Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct);
+    /// <summary>Pestañas que se siguen en la web ("lugar|guid", en minúsculas el guid); null = no se pudo saber.</summary>
+    Task<IReadOnlySet<string>?> TrackedAsync(CancellationToken ct) => Task.FromResult<IReadOnlySet<string>?>(null);
     string LastError { get; }
 }
 
@@ -46,6 +48,29 @@ public sealed class CloudSender : ICloudSink
     public bool CanSendVaults => _cfg.HasKey;
 
     public string LastError { get; private set; } = string.Empty;
+
+    public async Task<IReadOnlySet<string>?> TrackedAsync(CancellationToken ct)
+    {
+        if (!_cfg.HasKey) return null;
+        using var req = new HttpRequestMessage(HttpMethod.Post, _cfg.TrackUrl)
+        {
+            Content = new StringContent(new JsonObject { ["p_key"] = _cfg.Key }.ToJsonString(), Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add("apikey", _cfg.AnonKey);
+        req.Headers.Add(CloudConfig.VersionHeader, CloudConfig.Version);
+        try
+        {
+            using var res = await _http.SendAsync(req, ct);
+            if (!res.IsSuccessStatusCode) return null;   // web sin la migración v44, clave revocada… lo resuelve el envío
+            var tabs = JsonNode.Parse(await res.Content.ReadAsStringAsync(ct))?["tabs"] as JsonArray;
+            return tabs?.Select(t => t!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException)
+        {
+            if (ct.IsCancellationRequested) throw;
+            return null;
+        }
+    }
 
     public async Task<PushResult> PushAsync(string kind, JsonNode payload, CancellationToken ct)
     {

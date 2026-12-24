@@ -45,7 +45,7 @@ public sealed class SmoggExporter
                 var skip = SkipSentTab;
                 var source = skip == null ? _d.Vaults.Vaults : _d.Vaults.Vaults.Select(v =>
                 {
-                    var copy = new Vault { ClusterIndex = v.ClusterIndex, Location = v.Location, MapType = v.MapType };
+                    var copy = v.CopyWithoutTabs();
                     copy.Tabs.AddRange(v.Tabs.Where(t => t.LastUpdate != DateTime.MinValue && !skip(t)));
                     return copy;
                 }).Where(v => v.Tabs.Count > 0).ToList();
